@@ -135,3 +135,4 @@ npm run build      # Production Next.js build
 
 - **Phase 4:** User accounts, scan history, scheduled rescans, and Google Search Console integration.
 # SEO-Doctor
+# SEO-Doctor

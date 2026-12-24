@@ -1,8 +1,14 @@
 import { ShieldCheck } from 'lucide-react';
+import type { Metadata } from 'next';
 import { MyScansClient } from '@/components/MyScansClient';
 import { getSessionUser, isGoogleAuthConfigured, signIn } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'My Scans | SEO Doctor',
+  robots: { index: false, follow: false },
+};
 
 export default async function MyScansPage() {
   const user = await getSessionUser();

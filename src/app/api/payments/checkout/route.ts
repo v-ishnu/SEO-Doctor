@@ -12,8 +12,8 @@ import { checkRateLimit } from '@/lib/security/rateLimiter';
 import {
   BtcpayConfigError,
   createBtcpayClient,
-  getBtcpayConfig,
 } from '@/lib/services/btcpay';
+import { resolveBtcpayConfig } from '@/lib/services/paymentConfig';
 import { checkPlanSwitchConflict } from '@/lib/services/paymentReconcile';
 
 export const runtime = 'nodejs';
@@ -41,11 +41,19 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: originCheck.reason }, { status: 403 });
   }
 
-  let env;
+  const env = getEnv();
+  await connectToDatabase();
+
   let btcpayCfg;
   try {
-    env = getEnv();
-    btcpayCfg = getBtcpayConfig(env);
+    const resolved = await resolveBtcpayConfig();
+    if (!resolved.enabled || !resolved.configured || !resolved.config) {
+      return NextResponse.json(
+        { error: 'BTCPay Server is currently disabled or not configured.' },
+        { status: 503 }
+      );
+    }
+    btcpayCfg = resolved.config;
   } catch (error) {
     const msg =
       error instanceof BtcpayConfigError
@@ -85,7 +93,6 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
   }
 
-  await connectToDatabase();
   const userDoc = await UserModel.findById(user.id).lean();
   if (!userDoc) {
     return NextResponse.json({ error: 'Account not found.' }, { status: 404 });

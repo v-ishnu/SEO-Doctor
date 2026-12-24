@@ -23,6 +23,7 @@ import {
   type LlmQuotaStore,
   type QuotaRejectReason,
 } from '@/lib/services/llmQuota';
+import { resolveUserQuotaContext } from '@/lib/services/quotaAllocations';
 import {
   mongoUsageQuotaStore,
   reserveMonthlyQuota,
@@ -290,15 +291,28 @@ export async function handleSuggestFix(params: {
     }
   }
 
-  // Atomically reserve monthly plan AI suggestion quota BEFORE calling Gemini.
+  // Atomically reserve AI suggestion quota BEFORE calling Gemini (using live DB cycle when not mocked).
   const monthlyStore = params.deps?.monthlyQuotaStore ?? mongoUsageQuotaStore;
-  const planLimits = getPlanLimits(user.plan, env);
+  const liveQuotaContext = params.deps?.monthlyQuotaStore
+    ? undefined
+    : await resolveUserQuotaContext(user.id);
+  const planLimits = liveQuotaContext
+    ? {
+        plan: liveQuotaContext.plan,
+        label: liveQuotaContext.planLabel,
+        maxPagesPerScan: liveQuotaContext.maxPagesPerScan,
+        siteScansLimit: liveQuotaContext.siteScansLimit,
+        siteScansWindow: liveQuotaContext.siteScansWindow,
+        aiSuggestionsPerMonth: liveQuotaContext.aiSuggestionsLimit,
+      }
+    : getPlanLimits(user.plan, env);
   const monthlyReservation = await reserveMonthlyQuota({
     userId: user.id,
-    plan: user.plan,
+    plan: planLimits.plan,
     metric: 'aiSuggestionsUsed',
     store: monthlyStore,
     limitsOverride: planLimits,
+    quotaContext: liveQuotaContext,
   });
 
   if (!monthlyReservation.allowed) {

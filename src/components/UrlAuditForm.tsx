@@ -3,7 +3,7 @@
 import { Globe, Layers, ListFilter, Loader2, Map as MapIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { saveOwnerToken } from '@/lib/client/ownerTokenStorage';
 import type { UsageSummary } from '@/lib/services/usageQuota';
 
@@ -19,6 +19,17 @@ export function UrlAuditForm({
   const router = useRouter();
   const [url, setUrl] = useState('');
   const [urlList, setUrlList] = useState('');
+
+  useEffect(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('url')?.trim();
+      if (param && /^https?:\/\//i.test(param)) {
+        setUrl(param);
+      }
+    } catch {
+      // Ignore malformed query string
+    }
+  }, []);
   const [scope, setScope] = useState<FormScope>(isSignedIn ? 'sitemap' : 'single');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);

@@ -20,6 +20,7 @@ import { getShareTokenFromWindow, SHARE_TOKEN_HEADER } from '@/lib/client/shareT
 export function ScanReportClient({ scanId }: { scanId: string }) {
   const [scan, setScan] = useState<SerializedScan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pollWarning, setPollWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
   const [shareToken, setShareToken] = useState<string | null>(null);
@@ -36,6 +37,25 @@ export function ScanReportClient({ scanId }: { scanId: string }) {
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let consecutiveFailures = 0;
+
+    const scheduleRetry = (isActiveScan: boolean) => {
+      consecutiveFailures += 1;
+      // Exponential backoff (2s, 4s, 6s, 8s, capped at 10s) so transient blips never freeze progress.
+      const delayMs = Math.min(10_000, 2000 * consecutiveFailures);
+      if (isActiveScan || consecutiveFailures <= 6) {
+        setPollWarning(
+          `Connection interrupted while checking live audit status. Retrying in ${Math.round(delayMs / 1000)}s…`
+        );
+        timer = setTimeout(() => {
+          void poll();
+        }, delayMs);
+      } else {
+        setPollWarning(null);
+        setError('Could not reach the server to check scan status. Refresh the page to reconnect.');
+        setLoading(false);
+      }
+    };
 
     async function poll() {
       try {
@@ -49,25 +69,38 @@ export function ScanReportClient({ scanId }: { scanId: string }) {
           cache: 'no-store',
           headers,
         });
+
+        // Retry transient server/rate-limit errors instead of stopping polling permanently.
+        if (res.status >= 500 || res.status === 429) {
+          if (!active) return;
+          scheduleRetry(true);
+          return;
+        }
+
         const data = (await res.json()) as SerializedScan & { error?: string };
         if (!active) return;
 
         if (!res.ok) {
+          setPollWarning(null);
           setError(data.error ?? 'Failed to load scan report.');
           setLoading(false);
           return;
         }
 
+        consecutiveFailures = 0;
+        setPollWarning(null);
+        setError(null);
         setScan(data);
         setLoading(false);
 
         if (data.status === 'queued' || data.status === 'running') {
-          timer = setTimeout(poll, 2000);
+          timer = setTimeout(() => {
+            void poll();
+          }, 2000);
         }
       } catch {
         if (!active) return;
-        setError('Could not reach the server to check scan status.');
-        setLoading(false);
+        scheduleRetry(true);
       }
     }
 
@@ -314,6 +347,11 @@ export function ScanReportClient({ scanId }: { scanId: string }) {
 
         {(scan.status === 'queued' || scan.status === 'running') && (
           <>
+            {pollWarning && (
+              <div className="mt-4 border border-[#D97706]/50 bg-[#FEF3C7]/80 px-3 py-2 font-mono text-[11px] text-[#92400E]">
+                {pollWarning}
+              </div>
+            )}
             <div className="mt-5 flex items-center gap-3 border border-[#D8D8D0] bg-[#F5F5F2] p-4 text-sm text-[#0A0A0A]">
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#FF3E00] motion-reduce:animate-none" aria-hidden="true" />
               <span>

@@ -1,4 +1,5 @@
 import { Worker } from 'bullmq';
+import { connectToDatabase } from '@/lib/db/mongoose';
 import { getEnv } from '@/lib/env';
 import { createRedisConnection } from '@/lib/queue/connection';
 import {
@@ -6,6 +7,8 @@ import {
   SITE_SCAN_QUEUE_NAME,
   type ScanJobPayload,
 } from '@/lib/queue/scanQueue';
+import { reconcileMonthlyQuotaCycles } from '@/lib/services/quotaAllocations';
+import { reconcileExpiredSubscriptions } from '@/lib/services/subscriptions';
 import { processScanJob } from './processScan';
 
 const env = getEnv();
@@ -65,8 +68,38 @@ siteScanWorker.on('ready', () => {
   );
 });
 
+// Idempotent hourly subscription expiration reconciliation (backend checks also enforce expiry in real time).
+async function runSubscriptionReconciliation(): Promise<void> {
+  try {
+    await connectToDatabase();
+    const [res, cycleRes] = await Promise.all([
+      reconcileExpiredSubscriptions(),
+      reconcileMonthlyQuotaCycles(),
+    ]);
+    if (
+      res.subscriptionsExpired > 0 ||
+      res.legacyUsersExpired > 0 ||
+      cycleRes.completed > 0 ||
+      cycleRes.activated > 0
+    ) {
+      console.log(
+        `[worker:subscriptions] Reconciled (subsExpired=${res.subscriptionsExpired}, legacyExpired=${res.legacyUsersExpired}, cyclesCompleted=${cycleRes.completed}, cyclesActivated=${cycleRes.activated})`
+      );
+    }
+  } catch (err) {
+    console.error('[worker:subscriptions] Expiration reconciliation failed:', err);
+  }
+}
+
+void runSubscriptionReconciliation();
+const subscriptionTimer = setInterval(() => {
+  void runSubscriptionReconciliation();
+}, 60 * 60 * 1000);
+subscriptionTimer.unref();
+
 async function shutdown(signal: string): Promise<void> {
   console.log(`[worker] Received ${signal}, shutting down gracefully...`);
+  clearInterval(subscriptionTimer);
   await Promise.all([singleScanWorker.close(), siteScanWorker.close()]);
   await Promise.all([singleConnection.quit(), siteConnection.quit()]);
   process.exit(0);

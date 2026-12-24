@@ -29,6 +29,29 @@ vi.mock('@/lib/auth', () => ({
   })),
 }));
 
+vi.mock('@/lib/services/quotaAllocations', () => ({
+  resolveUserQuotaContext: vi.fn(async () => ({
+    plan: 'free',
+    planLabel: 'Free',
+    scanPeriod: '2026-W52',
+    scanResetAt: '2026-12-28T00:00:00.000Z',
+    aiPeriod: '2026-12',
+    aiResetAt: '2027-01-01T00:00:00.000Z',
+    siteScansLimit: 3,
+    aiSuggestionsLimit: 5,
+    maxPagesPerScan: 50,
+    siteScansWindow: 'week',
+    cycleIndex: null,
+    cycleStart: null,
+    cycleEnd: null,
+    totalAllocatedMonths: 0,
+    totalSiteScansEntitled: 3,
+    totalAiSuggestionsEntitled: 5,
+    upcomingCyclesCount: 0,
+    cycles: [],
+  })),
+}));
+
 vi.mock('@/lib/services/usageQuota', () => ({
   reserveMonthlyQuota: vi.fn(async () => ({
     allowed: true,
@@ -50,7 +73,43 @@ vi.mock('@/lib/db/mongoose', () => ({
 vi.mock('@/lib/models/Scan', () => ({
   ScanModel: {
     create: (data: { mode: string }) => createScanMock(data),
+    updateOne: vi.fn(async () => ({ modifiedCount: 1 })),
+    findById: () => ({ lean: async () => null }),
   },
+}));
+
+vi.mock('@/lib/models/ScanExecution', () => ({
+  ScanExecutionModel: {
+    findOne: () => ({ lean: async () => null }),
+  },
+}));
+
+vi.mock('@/lib/services/scanIdentity', () => ({
+  generateExecutionId: () => 'exec_test_123456',
+  upsertOwnedScanRecord: vi.fn(async (params: { mode: string; normalizedUrl: string }) => {
+    if (params.mode === 'site') {
+      await createScanMock(params);
+    } else {
+      await createScanMock(params);
+    }
+    return {
+      scan: {
+        _id: { toString: () => `scan-${params.mode}` },
+        mode: params.mode,
+        crawlStrategy: 'sitemap',
+        pageLimit: null,
+        planAtScan: 'free',
+        status: 'queued',
+        normalizedUrl: params.normalizedUrl,
+        executionCount: 1,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        lastScannedAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      execution: null,
+      isRescan: false,
+      duplicateRetry: false,
+    };
+  }),
 }));
 
 vi.mock('@/lib/queue/scanQueue', async () => {

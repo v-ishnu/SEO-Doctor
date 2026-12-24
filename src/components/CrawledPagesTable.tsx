@@ -260,6 +260,21 @@ export function CrawledPagesTable({
                         JS skipped
                       </span>
                     )}
+                    {row.status === 'failed' && (
+                      <div className="mt-0.5 truncate font-sans text-[11px] text-[#B82D00]" title={row.error ?? undefined}>
+                        Site error: {row.error ?? `HTTP ${row.httpStatus ?? 'error'}`} — affects SEO analysis
+                      </div>
+                    )}
+                    {row.status === 'unverifiable' && (
+                      <div className="mt-0.5 truncate font-sans text-[11px] text-[#5A5A55]" title={row.error ?? undefined}>
+                        Could not verify: {row.error ?? `HTTP ${row.httpStatus ?? 'timeout'}`} — excluded from score
+                      </div>
+                    )}
+                    {row.status === 'robots_blocked' && (
+                      <div className="mt-0.5 truncate font-sans text-[11px] text-[#5A5A55]">
+                        Blocked by robots.txt — excluded from score
+                      </div>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px]">
                     <span

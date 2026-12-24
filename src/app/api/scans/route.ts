@@ -6,6 +6,7 @@ import { normalizeCrawlUrl, prepareFetchUrl } from '@/lib/crawler/urlNormalizer'
 import { connectToDatabase } from '@/lib/db/mongoose';
 import { getEnv, isRateLimitDisabled } from '@/lib/env';
 import { ScanModel, type ScanMode } from '@/lib/models/Scan';
+import { ScanExecutionModel } from '@/lib/models/ScanExecution';
 import { getPlanLimits } from '@/lib/plans';
 import { getQueueForMode } from '@/lib/queue/scanQueue';
 import { ClientIpResolutionError, getHashedClientKey } from '@/lib/security/clientIp';
@@ -18,6 +19,11 @@ import {
   UrlValidationError,
   validateAndNormalizeUrl,
 } from '@/lib/security/urlValidator';
+import { resolveUserQuotaContext } from '@/lib/services/quotaAllocations';
+import {
+  generateExecutionId,
+  upsertOwnedScanRecord,
+} from '@/lib/services/scanIdentity';
 import { mongoUsageQuotaStore, reserveMonthlyQuota } from '@/lib/services/usageQuota';
 
 export const runtime = 'nodejs';
@@ -29,6 +35,8 @@ const createScanSchema = z.object({
   mode: z.enum(['single', 'list', 'site']).default('site'),
   crawlStrategy: z.enum(['sitemap', 'links']).default('sitemap'),
   pageLimit: z.union([z.null(), z.coerce.number().int().min(0)]).optional(),
+  /** Optional client-supplied idempotency key to prevent duplicate charges on network retries. */
+  executionId: z.string().trim().min(8).max(120).optional(),
 });
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -91,7 +99,28 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const clientKey = buildQuotaClientKey(user, hashedIpKey);
-  const planLimits = user ? getPlanLimits(user.plan, env) : null;
+
+  // Connect early and resolve live subscription entitlements from MongoDB BEFORE
+  // computing maxPagesPerScan/pageLimit so freshly upgraded/renewed Agency users
+  // never receive a stale session plan limit. Guests skip this until after rate limiting.
+  let liveQuotaContext = null;
+  if (user) {
+    await connectToDatabase();
+    liveQuotaContext = await resolveUserQuotaContext(user.id);
+  }
+  const effectivePlanLimits = liveQuotaContext
+    ? {
+        plan: liveQuotaContext.plan,
+        label: liveQuotaContext.planLabel,
+        maxPagesPerScan: liveQuotaContext.maxPagesPerScan,
+        siteScansLimit: liveQuotaContext.siteScansLimit,
+        siteScansWindow: liveQuotaContext.siteScansWindow,
+        aiSuggestionsPerMonth: liveQuotaContext.aiSuggestionsLimit,
+      }
+    : user
+      ? getPlanLimits(user.plan, env)
+      : null;
+  const planLimits = effectivePlanLimits;
 
   // Enforce burst rate limits (keyed by userId for signed-in users, HMAC IP for guests).
   if (!isRateLimitDisabled()) {
@@ -218,18 +247,54 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
   }
 
-  await connectToDatabase();
+  // Optional idempotency key (header or body) prevents duplicate quota charges on network retries.
+  const suppliedExecKey =
+    request.headers.get('x-idempotency-key')?.trim() || parsedBody.data.executionId?.trim() || null;
+  const executionId = suppliedExecKey || generateExecutionId();
 
-  // Atomically reserve monthly scan quota for both `site` and `list` scans (Requirement #4).
+  if (user && suppliedExecKey) {
+    const priorExec = await ScanExecutionModel.findOne({
+      executionId: suppliedExecKey,
+      userId: new mongoose.Types.ObjectId(user.id),
+    }).lean();
+    if (priorExec) {
+      const existingScan = await ScanModel.findById(priorExec.scanId).lean();
+      if (existingScan) {
+        return NextResponse.json(
+          {
+            id: existingScan._id.toString(),
+            executionId: priorExec.executionId,
+            executionCount: existingScan.executionCount ?? 1,
+            isRescan: true,
+            duplicateRetry: true,
+            mode: existingScan.mode,
+            crawlStrategy: existingScan.crawlStrategy ?? 'sitemap',
+            pageLimit: existingScan.pageLimit,
+            planAtScan: existingScan.planAtScan,
+            status: existingScan.status,
+            normalizedUrl: existingScan.normalizedUrl,
+            ownerToken: null,
+            remainingSiteScans: null,
+            createdAt: existingScan.createdAt.toISOString(),
+            lastScannedAt: (existingScan.lastScannedAt ?? existingScan.createdAt).toISOString(),
+          },
+          { status: 202 }
+        );
+      }
+    }
+  }
+
+  // Atomically reserve scan quota for both `site` and `list` scans using the live billing cycle.
   let quotaPeriod: string | null = null;
   let quotaCharged = false;
   let remainingSiteScans: number | null = null;
-  if (isMultiPage && user && planLimits) {
+  if (isMultiPage && user && effectivePlanLimits) {
     const reservation = await reserveMonthlyQuota({
       userId: user.id,
-      plan: user.plan,
+      plan: effectivePlanLimits.plan,
       metric: 'siteScansUsed',
-      limitsOverride: planLimits,
+      limitsOverride: effectivePlanLimits,
+      quotaContext: liveQuotaContext ?? undefined,
     });
     if (!reservation.allowed) {
       const windowLabel = reservation.window === 'week' ? 'Weekly' : 'Monthly';
@@ -239,7 +304,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           : `${reservation.resetAt.slice(0, 10)} (UTC)`;
       return NextResponse.json(
         {
-          error: `${windowLabel} site scan limit reached (${reservation.limit}/${reservation.limit} used on ${planLimits.label} plan). Resets ${resetLabel}.`,
+          error: `${windowLabel} site scan limit reached (${reservation.limit}/${reservation.limit} used on ${effectivePlanLimits.label} plan). Resets ${resetLabel}.`,
           code: 'PLAN_QUOTA_EXCEEDED',
           window: reservation.window,
           period: reservation.period,
@@ -259,70 +324,149 @@ export async function POST(request: Request): Promise<NextResponse> {
   const ownerToken = user ? null : generateOwnerToken();
   const ownerTokenHash = ownerToken ? hashOwnerToken(ownerToken) : null;
 
-  try {
-    const scan = await ScanModel.create({
-      userId: user ? new mongoose.Types.ObjectId(user.id) : null,
-      planAtScan: user ? user.plan : 'guest',
-      shareEnabled: false,
-      shareTokenHash: null,
-      quotaPeriod,
-      quotaCharged,
-      inputUrl: primaryInputUrl,
-      inputUrls,
-      normalizedUrl,
-      mode,
-      crawlStrategy: mode === 'site' ? crawlStrategy : 'links',
-      pageLimit,
-      status: 'queued',
-      cancelRequested: false,
-      phase: isMultiPage ? 2 : 1,
-      ownerTokenHash,
-      clientKey,
-      crawlProgress: isMultiPage
-        ? {
-            currentStep: 'Queued (waiting for site-crawl worker)',
-            currentUrl: null,
-            pagesDiscovered: mode === 'list' ? inputUrls.length : 1,
-            pagesCrawled: 0,
-            pagesFailed: 0,
-            pagesQueued: mode === 'list' ? inputUrls.length : 1,
-            sitemapUrlsFound: 0,
-            sitemapUrlsChecked: 0,
-            etaSeconds: null,
-            urlTrapsStopped: 0,
-            urlTrapSamples: [],
-            limitsHit: [],
-            startedAt: null,
-            completedAt: null,
-          }
-        : null,
-    });
-
-    const queue = getQueueForMode(mode);
-    const job = await queue.add(
-      mode === 'site' ? 'scan-site' : mode === 'list' ? 'scan-list' : 'scan-single-page',
-      {
-        scanId: scan._id.toString(),
-        url: normalizedUrl,
-        mode,
+  const initialProgress = isMultiPage
+    ? {
+        currentStep: 'Queued (waiting for site-crawl worker)',
+        currentUrl: null,
+        pagesDiscovered: mode === 'list' ? inputUrls.length : 1,
+        pagesCrawled: 0,
+        pagesFailed: 0,
+        pagesQueued: mode === 'list' ? inputUrls.length : 1,
+        sitemapUrlsFound: 0,
+        sitemapUrlsChecked: 0,
+        etaSeconds: null,
+        urlTrapsStopped: 0,
+        urlTrapSamples: [],
+        limitsHit: [],
+        startedAt: null,
+        completedAt: null,
       }
-    );
+    : null;
 
-    scan.jobId = job.id ? String(job.id) : null;
-    await scan.save();
+  try {
+    let scanIdStr: string;
+    let scanMode: ScanMode;
+    let scanCrawlStrategy: string;
+    let scanPageLimit: number | null;
+    let scanPlanAtScan: string | null;
+    let scanStatus: string;
+    let scanNormalizedUrl: string;
+    let scanCreatedAt: Date;
+    let scanLastScannedAt: Date;
+    let scanExecutionCount = 1;
+    let isRescan = false;
+    let duplicateRetry = false;
+
+    if (user) {
+      // Authenticated users get strictly ONE visible scan-history record per normalized URL hash.
+      const upserted = await upsertOwnedScanRecord({
+        userId: user.id,
+        executionId,
+        inputUrl: primaryInputUrl,
+        inputUrls,
+        normalizedUrl,
+        mode,
+        crawlStrategy: mode === 'site' ? crawlStrategy : 'links',
+        pageLimit,
+        planAtScan: effectivePlanLimits?.plan ?? user.plan,
+        quotaPeriod,
+        quotaCharged,
+        crawlProgress: initialProgress,
+        clientKey,
+      });
+
+      if (upserted.duplicateRetry && quotaCharged && quotaPeriod) {
+        // Race-condition retry caught by unique executionId: refund the extra reservation.
+        await mongoUsageQuotaStore.refund({
+          userId: user.id,
+          period: quotaPeriod,
+          metric: 'siteScansUsed',
+        });
+      }
+
+      scanIdStr = upserted.scan._id.toString();
+      scanMode = upserted.scan.mode ?? mode;
+      scanCrawlStrategy = upserted.scan.crawlStrategy ?? 'sitemap';
+      scanPageLimit = upserted.scan.pageLimit;
+      scanPlanAtScan = upserted.scan.planAtScan ?? null;
+      scanStatus = upserted.scan.status;
+      scanNormalizedUrl = upserted.scan.normalizedUrl;
+      scanCreatedAt = upserted.scan.createdAt;
+      scanLastScannedAt = upserted.scan.lastScannedAt ?? upserted.scan.createdAt;
+      scanExecutionCount = upserted.scan.executionCount ?? 1;
+      isRescan = upserted.isRescan;
+      duplicateRetry = upserted.duplicateRetry;
+    } else {
+      await connectToDatabase();
+      const scan = await ScanModel.create({
+        userId: null,
+        planAtScan: 'guest',
+        shareEnabled: false,
+        shareTokenHash: null,
+        quotaPeriod: null,
+        quotaCharged: false,
+        inputUrl: primaryInputUrl,
+        inputUrls,
+        normalizedUrl,
+        mode,
+        crawlStrategy: mode === 'site' ? crawlStrategy : 'links',
+        pageLimit,
+        status: 'queued',
+        cancelRequested: false,
+        phase: isMultiPage ? 2 : 1,
+        ownerTokenHash,
+        clientKey,
+        executionCount: 1,
+        lastScannedAt: new Date(),
+        completedAt: null,
+        lastExecutionId: executionId,
+        crawlProgress: initialProgress,
+      });
+      scanIdStr = scan._id.toString();
+      scanMode = scan.mode ?? mode;
+      scanCrawlStrategy = scan.crawlStrategy ?? 'sitemap';
+      scanPageLimit = scan.pageLimit;
+      scanPlanAtScan = scan.planAtScan ?? null;
+      scanStatus = scan.status;
+      scanNormalizedUrl = scan.normalizedUrl;
+      scanCreatedAt = scan.createdAt;
+      scanLastScannedAt = scan.lastScannedAt ?? scan.createdAt;
+    }
+
+    if (!duplicateRetry) {
+      const queue = getQueueForMode(mode);
+      const job = await queue.add(
+        mode === 'site' ? 'scan-site' : mode === 'list' ? 'scan-list' : 'scan-single-page',
+        {
+          scanId: scanIdStr,
+          url: normalizedUrl,
+          mode,
+        }
+      );
+
+      await ScanModel.updateOne(
+        { _id: scanIdStr },
+        { $set: { jobId: job.id ? String(job.id) : null } }
+      );
+    }
 
     return NextResponse.json(
       {
-        id: scan._id.toString(),
-        mode: scan.mode,
-        crawlStrategy: scan.crawlStrategy ?? 'sitemap',
-        pageLimit: scan.pageLimit,
-        planAtScan: scan.planAtScan,
-        status: scan.status,
-        normalizedUrl: scan.normalizedUrl,
+        id: scanIdStr,
+        executionId,
+        executionCount: scanExecutionCount,
+        isRescan,
+        duplicateRetry,
+        mode: scanMode,
+        crawlStrategy: scanCrawlStrategy,
+        pageLimit: scanPageLimit,
+        planAtScan: scanPlanAtScan,
+        status: scanStatus,
+        normalizedUrl: scanNormalizedUrl,
         ownerToken,
         remainingSiteScans,
-        createdAt: scan.createdAt.toISOString(),
+        createdAt: scanCreatedAt.toISOString(),
+        lastScannedAt: scanLastScannedAt.toISOString(),
       },
       { status: 202 }
     );

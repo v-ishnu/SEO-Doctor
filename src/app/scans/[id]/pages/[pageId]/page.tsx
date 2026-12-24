@@ -1,4 +1,10 @@
+import type { Metadata } from 'next';
 import { PageDetailClient } from '@/components/PageDetailClient';
+
+export const metadata: Metadata = {
+  title: 'Page Audit Detail | SEO Doctor',
+  robots: { index: false, follow: false },
+};
 
 export default async function PageDetailRoute({
   params,

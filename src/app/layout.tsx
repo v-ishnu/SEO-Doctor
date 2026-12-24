@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
 import Link from 'next/link';
 import { AuthNav } from '@/components/AuthNav';
@@ -16,10 +16,62 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
+import {
+  getSiteUrl,
+  OG_IMAGE_PATH,
+  SITE_DEFAULT_DESCRIPTION,
+  SITE_DEFAULT_TITLE,
+  SITE_NAME,
+} from '@/lib/seo/siteConfig';
+
+export const viewport: Viewport = {
+  themeColor: '#0A0A0A',
+};
+
+const siteUrl = getSiteUrl();
+const googleVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
+
 export const metadata: Metadata = {
-  title: 'SEO Doctor — Technical SEO Diagnostics',
-  description:
-    'Audit any public http/https webpage or full site for technical, crawlability, on-page, social, structured data, and link diagnostics.',
+  metadataBase: new URL(siteUrl),
+  title: SITE_DEFAULT_TITLE,
+  description: SITE_DEFAULT_DESCRIPTION,
+  applicationName: SITE_NAME,
+  manifest: '/site.webmanifest?v=1',
+  alternates: {
+    canonical: `${siteUrl}/`,
+  },
+  openGraph: {
+    title: SITE_DEFAULT_TITLE,
+    description: SITE_DEFAULT_DESCRIPTION,
+    url: `${siteUrl}/`,
+    siteName: SITE_NAME,
+    type: 'website',
+    images: [
+      {
+        url: `${siteUrl}${OG_IMAGE_PATH}`,
+        width: 1200,
+        height: 630,
+        alt: `${SITE_NAME} — Technical SEO Audit & Online SEO Tools`,
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: SITE_DEFAULT_TITLE,
+    description: SITE_DEFAULT_DESCRIPTION,
+    images: [`${siteUrl}${OG_IMAGE_PATH}`],
+  },
+  ...(googleVerification ? { verification: { google: googleVerification } } : {}),
+  icons: {
+    icon: [
+      { url: '/favicon.ico?v=1', sizes: 'any' },
+      { url: '/favicon.svg?v=1', type: 'image/svg+xml' },
+      { url: '/favicon-32x32.png?v=1', sizes: '32x32', type: 'image/png' },
+      { url: '/favicon-16x16.png?v=1', sizes: '16x16', type: 'image/png' },
+    ],
+    shortcut: [{ url: '/favicon.ico?v=1' }],
+    apple: [{ url: '/apple-touch-icon.png?v=1', sizes: '180x180', type: 'image/png' }],
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -40,13 +92,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </span>
             </Link>
 
-            <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-5 lg:gap-6">
+            <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-4 lg:gap-6">
+              <Link
+                href="/tools"
+                className="py-1 font-mono text-xs uppercase tracking-widest text-[#5A5A55] transition-colors hover:border-b-2 hover:border-[#FF3E00] hover:text-[#0A0A0A] motion-reduce:transition-none md:hidden"
+              >
+                Tools
+              </Link>
               <div className="hidden items-center gap-6 md:flex">
                 <Link
-                  href="/#how-it-works"
+                  href="/tools"
                   className="py-1 font-mono text-xs uppercase tracking-widest text-[#5A5A55] transition-colors hover:border-b-2 hover:border-[#FF3E00] hover:text-[#0A0A0A] motion-reduce:transition-none"
                 >
-                  Process
+                  Tools
+                </Link>
+                <Link
+                  href="/guides"
+                  className="py-1 font-mono text-xs uppercase tracking-widest text-[#5A5A55] transition-colors hover:border-b-2 hover:border-[#FF3E00] hover:text-[#0A0A0A] motion-reduce:transition-none"
+                >
+                  Guides
                 </Link>
                 <Link
                   href="/#features"
@@ -106,13 +170,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </span>
                 <ul className="space-y-2 text-[#8A8A82]">
                   <li>
-                    <Link href="/#how-it-works" className="transition-colors hover:text-[#FF3E00]">
-                      01 // Process
+                    <Link href="/tools" className="transition-colors hover:text-[#FF3E00]">
+                      01 // SEO Tools
                     </Link>
                   </li>
                   <li>
-                    <Link href="/#features" className="transition-colors hover:text-[#FF3E00]">
-                      02 // Capabilities
+                    <Link href="/guides" className="transition-colors hover:text-[#FF3E00]">
+                      02 // Technical Guides
                     </Link>
                   </li>
                   <li>

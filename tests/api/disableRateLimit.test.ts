@@ -24,9 +24,11 @@ vi.mock('@/lib/models/Scan', () => ({
       status: 'queued',
       normalizedUrl: 'https://example.com/',
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      lastScannedAt: new Date('2026-01-01T00:00:00.000Z'),
       jobId: null as string | null,
       save: vi.fn(async () => undefined),
     })),
+    updateOne: vi.fn(async () => ({ modifiedCount: 1 })),
   },
 }));
 

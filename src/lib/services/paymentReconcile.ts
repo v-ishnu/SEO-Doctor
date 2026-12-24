@@ -1,8 +1,12 @@
 import type { Types } from 'mongoose';
 import { PaymentModel, type PaymentDocument, type PaymentStatus } from '@/lib/models/Payment';
+import { SubscriptionModel } from '@/lib/models/Subscription';
+import { SubscriptionHistoryModel } from '@/lib/models/SubscriptionHistory';
 import { UserModel } from '@/lib/models/User';
 import { getEffectiveUserPlan, type PaidPlan, type UserPlan } from '@/lib/plans';
 import type { BtcpayClient, BtcpayInvoice, BtcpayPaymentMethod } from '@/lib/services/btcpay';
+import { allocateSubscriptionQuota } from '@/lib/services/quotaAllocations';
+import { generateSubscriptionId, PLAN_NAMES } from '@/lib/services/subscriptions';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -432,6 +436,62 @@ export async function reconcileBtcpayInvoice(params: {
       },
     });
 
+    const subDoc = await SubscriptionModel.findOneAndUpdate(
+      { userId: existing.userId },
+      {
+        $set: {
+          planId: existing.plan,
+          planName: PLAN_NAMES[existing.plan],
+          status: 'ACTIVE',
+          startDate: window.periodStart,
+          endDate: window.periodEnd,
+          activatedAt: now,
+          assignedBy: existing.userId,
+          assignedByEmail: 'btcpay-webhook@seo-doctor',
+          paymentReference: existing.invoiceId,
+          autoRenew: false,
+          cancelledAt: null,
+          cancellationReason: null,
+        },
+        $setOnInsert: { subscriptionId: generateSubscriptionId(now) },
+      },
+      { upsert: true, new: true }
+    );
+
+    const subId = subDoc?.subscriptionId ?? generateSubscriptionId(now);
+    await allocateSubscriptionQuota({
+      allocationRef: `btcpay:${existing.invoiceId}`,
+      userId: existing.userId.toString(),
+      subscriptionId: subId,
+      paymentReference: existing.invoiceId,
+      source: 'btcpay',
+      planId: existing.plan,
+      cycleStart: window.periodStart,
+      cycleEnd: window.periodEnd,
+      durationDays: existing.durationDays,
+      note: `BTCPay Server settled invoice (${existing.network}, ${existing.duration}).`,
+      allocatedBy: existing.userId.toString(),
+      allocatedByEmail: 'btcpay-webhook@seo-doctor',
+      now,
+    });
+
+    const isRenewal =
+      userDoc.plan === existing.plan &&
+      Boolean(userDoc.planExpiresAt && userDoc.planExpiresAt.getTime() > now.getTime());
+
+    await SubscriptionHistoryModel.create({
+      userId: existing.userId,
+      planId: existing.plan,
+      paymentId: null,
+      paymentReference: existing.invoiceId,
+      startDate: window.periodStart,
+      endDate: window.periodEnd,
+      status: isRenewal ? 'renewed' : 'active',
+      note: `Activated automatically via verified BTCPay Server invoice (${existing.network}).`,
+      assignedBy: existing.userId,
+      assignedByEmail: 'btcpay-webhook@seo-doctor',
+    });
+
     return {
       payment: claimed,
       status: 'settled',
@@ -543,6 +603,58 @@ export async function applyManualPaymentReview(params: {
         plan: payment.plan,
         planExpiresAt: window.periodEnd,
       },
+    });
+
+    const subDoc = await SubscriptionModel.findOneAndUpdate(
+      { userId: payment.userId },
+      {
+        $set: {
+          planId: payment.plan,
+          planName: PLAN_NAMES[payment.plan],
+          status: 'ACTIVE',
+          startDate: window.periodStart,
+          endDate: window.periodEnd,
+          activatedAt: now,
+          assignedBy: payment.userId,
+          assignedByEmail: 'cli-review@seo-doctor',
+          paymentReference: payment.invoiceId,
+          autoRenew: false,
+          cancelledAt: null,
+          cancellationReason: null,
+        },
+        $setOnInsert: { subscriptionId: generateSubscriptionId(now) },
+      },
+      { upsert: true, new: true }
+    );
+
+    const subId = subDoc?.subscriptionId ?? generateSubscriptionId(now);
+    await allocateSubscriptionQuota({
+      allocationRef: `btcpay:${payment.invoiceId}`,
+      userId: payment.userId.toString(),
+      subscriptionId: subId,
+      paymentReference: payment.invoiceId,
+      source: 'cli_approve',
+      planId: payment.plan,
+      cycleStart: window.periodStart,
+      cycleEnd: window.periodEnd,
+      durationDays: payment.durationDays,
+      note: params.note?.trim() || 'Manually approved BTCPay payment via CLI',
+      allocatedBy: payment.userId.toString(),
+      allocatedByEmail: 'cli-review@seo-doctor',
+      now,
+    });
+
+    await SubscriptionHistoryModel.create({
+      userId: payment.userId,
+      planId: payment.plan,
+      paymentId: null,
+      paymentReference: payment.invoiceId,
+      startDate: window.periodStart,
+      endDate: window.periodEnd,
+      status: 'active',
+      note: params.note?.trim() || 'Manually approved BTCPay payment via CLI',
+      assignedBy: payment.userId,
+      assignedByEmail: 'cli-review@seo-doctor',
     });
 
     return {

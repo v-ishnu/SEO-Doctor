@@ -50,8 +50,14 @@ export interface SerializedCrawlProgress {
   pagesCrawled: number;
   pagesFailed: number;
   pagesQueued: number;
+  pagesProcessing?: number;
+  discoveryComplete?: boolean;
+  progressPercent?: number | null;
   sitemapUrlsFound: number;
   sitemapUrlsChecked: number;
+  sitemapFilesFetched?: number;
+  sitemapFound?: boolean;
+  sitemapErrors?: string[];
   etaSeconds: number | null;
   urlTrapsStopped: number;
   urlTrapSamples: string[];
@@ -172,8 +178,14 @@ function serializeCrawlProgress(
     pagesCrawled: progress.pagesCrawled,
     pagesFailed: progress.pagesFailed,
     pagesQueued: progress.pagesQueued,
+    pagesProcessing: progress.pagesProcessing ?? 0,
+    discoveryComplete: progress.discoveryComplete ?? false,
+    progressPercent: progress.progressPercent ?? null,
     sitemapUrlsFound: progress.sitemapUrlsFound,
     sitemapUrlsChecked: progress.sitemapUrlsChecked,
+    sitemapFilesFetched: progress.sitemapFilesFetched ?? 0,
+    sitemapFound: progress.sitemapFound ?? progress.sitemapUrlsFound > 0,
+    sitemapErrors: progress.sitemapErrors ?? [],
     etaSeconds: progress.etaSeconds ?? null,
     urlTrapsStopped: progress.urlTrapsStopped ?? 0,
     urlTrapSamples: progress.urlTrapSamples ?? [],

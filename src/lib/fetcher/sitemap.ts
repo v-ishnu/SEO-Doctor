@@ -126,11 +126,13 @@ export async function collectSitemapUrls(params: {
     }
   }
 
-  const defaultUrl = `${parsedTarget.origin}/sitemap.xml`;
-  const defaultKey = normalizeCrawlUrl(defaultUrl);
-  if (defaultKey && !seenFiles.has(defaultKey)) {
-    seenFiles.add(defaultKey);
-    queue.push({ url: defaultUrl, depth: 0, source: 'default_path' });
+  for (const candidatePath of ['/sitemap.xml', '/sitemap_index.xml']) {
+    const defaultUrl = `${parsedTarget.origin}${candidatePath}`;
+    const defaultKey = normalizeCrawlUrl(defaultUrl);
+    if (defaultKey && !seenFiles.has(defaultKey)) {
+      seenFiles.add(defaultKey);
+      queue.push({ url: defaultUrl, depth: 0, source: 'default_path' });
+    }
   }
 
   let filesFetched = 0;
@@ -147,8 +149,9 @@ export async function collectSitemapUrls(params: {
 
     const item = queue.shift();
     if (!item) break;
-    // Skip probing default /sitemap.xml once robots.txt already provided a valid sitemap.
-    if (item.source === 'default_path' && firstValidInfo !== null) {
+    // Skip probing fallback default paths once a valid sitemap has already been found.
+    // Child sitemaps discovered from a sitemapindex (depth > 0) must ALWAYS be fetched.
+    if (item.source === 'default_path' && item.depth === 0 && firstValidInfo !== null) {
       continue;
     }
     lastUrl = item.url;
@@ -161,7 +164,6 @@ export async function collectSitemapUrls(params: {
       }
     }
 
-    filesFetched += 1;
     try {
       const res = await fetchFn(item.url, {
         maxBytes,
@@ -201,6 +203,9 @@ export async function collectSitemapUrls(params: {
         limitsHit.add('page_errors');
         continue;
       }
+
+      // Count only successfully fetched, valid (2xx) sitemap XML files.
+      filesFetched += 1;
 
       if (isIndex) {
         if (maxDepth !== null && item.depth >= maxDepth) {

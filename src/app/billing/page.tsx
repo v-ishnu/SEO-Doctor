@@ -1,8 +1,14 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BillingClient } from '@/components/BillingClient';
 import { getSessionUser } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'Billing & Prepaid Passes | SEO Doctor',
+  robots: { index: false, follow: false },
+};
 
 export default async function BillingPage() {
   const user = await getSessionUser();
@@ -12,12 +18,12 @@ export default async function BillingPage() {
       <div className="py-10 sm:py-14">
         <section className="mx-auto max-w-lg border border-[#D8D8D0] bg-white p-8 text-center">
           <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#FF3E00]">
-            Billing // BTCPay Server
+            Billing {'//'} Manual Bitcoin
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#0A0A0A]">Bitcoin Billing</h1>
           <p className="mt-2 text-sm leading-relaxed text-[#5A5A55]">
-            Please sign in with Google to buy a prepaid Pro or Agency pass with Bitcoin via BTCPay
-            Server and view your payment history. Real payments are not accepted yet.
+            Please sign in with Google to select a Pro or Agency pass, pay manually with Bitcoin
+            via QR code and wallet address, submit payment proof, and track verification.
           </p>
           <Link
             href="/scans"
@@ -34,14 +40,14 @@ export default async function BillingPage() {
     <div className="space-y-6 py-8 sm:py-10">
       <div className="border-b border-[#D8D8D0] pb-4">
         <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[#FF3E00]">
-          Account // Prepaid Bitcoin Passes
+          Account {'//'} Prepaid Bitcoin Passes
         </div>
         <h1 className="mt-1 text-3xl font-bold tracking-tight text-[#0A0A0A]">
           Billing &amp; Prepaid Passes
         </h1>
         <p className="mt-1 text-sm text-[#5A5A55]">
-          Pay once in Bitcoin via BTCPay Server (regtest/testnet only during testing). Real payments
-          are not accepted yet. No auto-renewal, no third-party payment gateway.
+          Pay once using Bitcoin QR code and receiving address. Submit your TXID and screenshot
+          for manual admin verification—no auto-renewal, no private keys stored here.
         </p>
       </div>
       <BillingClient />

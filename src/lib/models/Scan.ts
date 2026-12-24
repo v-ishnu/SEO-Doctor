@@ -114,8 +114,14 @@ export interface CrawlProgressDoc {
   pagesCrawled: number;
   pagesFailed: number;
   pagesQueued: number;
+  pagesProcessing?: number;
+  discoveryComplete?: boolean;
+  progressPercent?: number | null;
   sitemapUrlsFound: number;
   sitemapUrlsChecked: number;
+  sitemapFilesFetched?: number;
+  sitemapFound?: boolean;
+  sitemapErrors?: string[];
   etaSeconds?: number | null;
   urlTrapsStopped?: number;
   urlTrapSamples?: string[];
@@ -137,6 +143,7 @@ export interface CrawlSummaryDoc {
   healthyPages: number;
   redirectPages: number;
   failedPages: number;
+  serverErrorPages?: number;
   unverifiablePages: number;
   noindexPages: number;
   robotsBlockedPages: number;
@@ -144,6 +151,9 @@ export interface CrawlSummaryDoc {
   sitemapUrlsFound: number;
   sitemapUrlsChecked: number;
   sitemapUrlsUnchecked: number;
+  sitemapFilesFetched?: number;
+  sitemapFound?: boolean;
+  sitemapErrors?: string[];
   externalLinksChecked: number;
   externalLinksUnchecked: number;
   duplicateTitleGroups: number;
@@ -173,6 +183,16 @@ export interface ScanDocument {
   inputUrl: string;
   inputUrls: string[];
   normalizedUrl: string;
+  /** SHA-256 hex digest of `normalizeCrawlUrl(normalizedUrl)` for unique `(userId, normalizedUrlHash)` identity. */
+  normalizedUrlHash?: string | null;
+  /** Number of deliberate scan executions recorded against this unique URL history entry. */
+  executionCount?: number;
+  /** Timestamp of the most recent scan execution (My Scans sorts by this). */
+  lastScannedAt?: Date;
+  /** Timestamp when the latest scan execution reached a terminal state. */
+  completedAt?: Date | null;
+  /** Unique execution ID of the latest scan run (for idempotency & execution audit history). */
+  lastExecutionId?: string | null;
   finalUrl: string | null;
   mode: ScanMode;
   crawlStrategy?: CrawlStrategy;
@@ -361,8 +381,14 @@ const CrawlProgressSchema = new Schema<CrawlProgressDoc>(
     pagesCrawled: { type: Number, required: true, default: 0 },
     pagesFailed: { type: Number, required: true, default: 0 },
     pagesQueued: { type: Number, required: true, default: 0 },
+    pagesProcessing: { type: Number, default: 0 },
+    discoveryComplete: { type: Boolean, default: false },
+    progressPercent: { type: Number, default: null },
     sitemapUrlsFound: { type: Number, required: true, default: 0 },
     sitemapUrlsChecked: { type: Number, required: true, default: 0 },
+    sitemapFilesFetched: { type: Number, default: 0 },
+    sitemapFound: { type: Boolean, default: false },
+    sitemapErrors: { type: [String], default: [] },
     etaSeconds: { type: Number, default: null },
     urlTrapsStopped: { type: Number, default: 0 },
     urlTrapSamples: { type: [String], default: [] },
@@ -390,6 +416,7 @@ const CrawlSummarySchema = new Schema<CrawlSummaryDoc>(
     healthyPages: { type: Number, required: true, default: 0 },
     redirectPages: { type: Number, required: true, default: 0 },
     failedPages: { type: Number, required: true, default: 0 },
+    serverErrorPages: { type: Number, default: 0 },
     unverifiablePages: { type: Number, required: true, default: 0 },
     noindexPages: { type: Number, required: true, default: 0 },
     robotsBlockedPages: { type: Number, required: true, default: 0 },
@@ -397,6 +424,9 @@ const CrawlSummarySchema = new Schema<CrawlSummaryDoc>(
     sitemapUrlsFound: { type: Number, required: true, default: 0 },
     sitemapUrlsChecked: { type: Number, required: true, default: 0 },
     sitemapUrlsUnchecked: { type: Number, required: true, default: 0 },
+    sitemapFilesFetched: { type: Number, default: 0 },
+    sitemapFound: { type: Boolean, default: false },
+    sitemapErrors: { type: [String], default: [] },
     externalLinksChecked: { type: Number, required: true, default: 0 },
     externalLinksUnchecked: { type: Number, required: true, default: 0 },
     duplicateTitleGroups: { type: Number, required: true, default: 0 },
@@ -428,6 +458,11 @@ const ScanSchema = new Schema<ScanDocument>(
     inputUrl: { type: String, required: true },
     inputUrls: { type: [String], default: [] },
     normalizedUrl: { type: String, required: true },
+    normalizedUrlHash: { type: String, default: null },
+    executionCount: { type: Number, default: 1, min: 1 },
+    lastScannedAt: { type: Date, default: () => new Date() },
+    completedAt: { type: Date, default: null },
+    lastExecutionId: { type: String, default: null },
     finalUrl: { type: String, default: null },
     mode: { type: String, enum: ['single', 'list', 'site'], default: 'single' },
     crawlStrategy: { type: String, enum: ['sitemap', 'links'], default: 'sitemap' },
@@ -479,7 +514,20 @@ ScanSchema.index({ status: 1, createdAt: -1 });
 ScanSchema.index({ normalizedUrl: 1, createdAt: -1 });
 ScanSchema.index({ clientKey: 1, createdAt: -1 });
 ScanSchema.index({ userId: 1, createdAt: -1 });
+ScanSchema.index({ userId: 1, lastScannedAt: -1 });
 ScanSchema.index({ mode: 1, createdAt: -1 });
+// Guarantees strictly ONE visible scan-history record per authenticated user + normalized URL.
+// Partial filter excludes guest scans (userId: null) and legacy docs without normalizedUrlHash.
+ScanSchema.index(
+  { userId: 1, normalizedUrlHash: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      userId: { $type: 'objectId' },
+      normalizedUrlHash: { $type: 'string' },
+    },
+  }
+);
 
 export const ScanModel: Model<ScanDocument> =
   (mongoose.models.Scan as Model<ScanDocument> | undefined) ??

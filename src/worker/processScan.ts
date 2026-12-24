@@ -28,6 +28,7 @@ import {
   type LabVitalsDoc,
   type ScanMode,
 } from '@/lib/models/Scan';
+import { ScanExecutionModel } from '@/lib/models/ScanExecution';
 import { calculateScores } from '@/lib/scoring/calculateScore';
 import { calculateSiteHealthScore } from '@/lib/scoring/siteHealthScore';
 import { SafeFetchError } from '@/lib/security/safeFetch';
@@ -72,6 +73,12 @@ async function refundScanQuotaOnce(scanId: string): Promise<void> {
       period: refunded.quotaPeriod,
       metric: 'siteScansUsed',
     });
+    if (refunded.lastExecutionId) {
+      await ScanExecutionModel.updateOne(
+        { executionId: refunded.lastExecutionId },
+        { $set: { status: 'refunded', quotaCharged: false, completedAt: new Date() } }
+      );
+    }
   } catch (err) {
     console.error(`[worker] Failed to refund scan quota for scanId=${scanId}:`, err);
   }
@@ -233,12 +240,26 @@ async function processSingleScanJob(
       fetchedAt: new Date(),
     };
     scan.error = page.playwrightNote;
+    scan.completedAt = new Date();
     await timer.timeDbWrite('save', () => scan.save());
+    if (scan.lastExecutionId) {
+      await ScanExecutionModel.updateOne(
+        { executionId: scan.lastExecutionId },
+        { $set: { status: 'completed', score: overallScore, completedAt: scan.completedAt } }
+      );
+    }
     timer.logSummary('completed');
   } catch (error) {
     scan.status = 'failed';
     scan.error = toPublicErrorMessage(error);
+    scan.completedAt = new Date();
     await timer.timeDbWrite('save', () => scan.save());
+    if (scan.lastExecutionId) {
+      await ScanExecutionModel.updateOne(
+        { executionId: scan.lastExecutionId },
+        { $set: { status: 'failed', error: scan.error, completedAt: scan.completedAt } }
+      );
+    }
     timer.logSummary('failed');
 
     if (error instanceof SafeFetchError || error instanceof UrlValidationError) {
@@ -337,6 +358,10 @@ export async function processMultiPageScanJob(
   let lastStepWritten: string | null = null;
   let lastCancelCheck = 0;
   let cancelCached = false;
+  let maxCrawledWritten = isResuming ? (scanDoc.crawlProgress?.pagesCrawled ?? 0) : 0;
+  let maxDiscoveredWritten = isResuming ? (scanDoc.crawlProgress?.pagesDiscovered ?? 0) : 0;
+  let maxPercentWritten = isResuming ? (scanDoc.crawlProgress?.progressPercent ?? 0) : 0;
+  let progressChain: Promise<void> = Promise.resolve();
 
   const isCancelRequested = async (): Promise<boolean> => {
     if (cancelCached) return true;
@@ -354,16 +379,53 @@ export async function processMultiPageScanJob(
   const writeProgress = async (progress: CrawlProgressDoc, force = false) => {
     const now = Date.now();
     const stepChanged = progress.currentStep !== lastStepWritten;
-    if (!force && !stepChanged && progress.completedAt === null && now - lastProgressWrite < 1000) {
+    if (!force && !stepChanged && progress.completedAt === null && now - lastProgressWrite < 750) {
       return;
     }
+
+    // Drop stale non-terminal snapshots from concurrent workers so counters never jump backwards.
+    if (progress.completedAt === null && !force) {
+      if (progress.pagesCrawled < maxCrawledWritten) return;
+      if (progress.pagesDiscovered < maxDiscoveredWritten) return;
+    }
+
+    const monotonicProgress: CrawlProgressDoc = {
+      ...progress,
+      pagesDiscovered: Math.max(progress.pagesDiscovered, maxDiscoveredWritten, progress.pagesCrawled),
+      pagesCrawled: Math.max(progress.pagesCrawled, maxCrawledWritten),
+      progressPercent:
+        progress.progressPercent === null || progress.progressPercent === undefined
+          ? null
+          : progress.completedAt !== null
+            ? progress.progressPercent
+            : Math.min(99, Math.max(progress.progressPercent, maxPercentWritten)),
+    };
+    if (monotonicProgress.pagesCrawled > monotonicProgress.pagesDiscovered) {
+      monotonicProgress.pagesDiscovered = monotonicProgress.pagesCrawled;
+    }
+
+    maxCrawledWritten = monotonicProgress.pagesCrawled;
+    maxDiscoveredWritten = monotonicProgress.pagesDiscovered;
+    if (typeof monotonicProgress.progressPercent === 'number' && monotonicProgress.completedAt === null) {
+      maxPercentWritten = Math.min(99, monotonicProgress.progressPercent);
+    }
+
     lastProgressWrite = now;
-    lastStepWritten = progress.currentStep;
-    await timer.timeDbWrite('progress', () =>
-      mongoAttemptStore.commitIfActive(scanId, attemptId, {
-        crawlProgress: progress,
-      })
-    );
+    lastStepWritten = monotonicProgress.currentStep;
+
+    progressChain = progressChain
+      .then(() =>
+        timer.timeDbWrite('progress', () =>
+          mongoAttemptStore.commitIfActive(scanId, attemptId, {
+            crawlProgress: monotonicProgress,
+          })
+        )
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        console.error(`[worker] Progress write failed for scanId=${scanId}:`, err);
+      });
+    await progressChain;
   };
 
   const robotsCache = new Map<string, RobotsInfo>();
@@ -404,6 +466,15 @@ export async function processMultiPageScanJob(
     const hostname = new URL(startUrl).hostname.toLowerCase();
     let initialLimitsHit: CrawlLimitReason[] = isResuming
       ? [...(scanDoc.crawlProgress?.limitsHit ?? [])]
+      : [];
+    let sitemapFilesFetched = isResuming
+      ? (scanDoc.crawlProgress?.sitemapFilesFetched ?? 0)
+      : 0;
+    let sitemapFound = isResuming
+      ? Boolean(scanDoc.crawlProgress?.sitemapFound || (existingQueueCounts?.sitemapFound ?? 0) > 0)
+      : false;
+    let sitemapErrors: string[] = isResuming
+      ? [...(scanDoc.crawlProgress?.sitemapErrors ?? [])]
       : [];
     let followLinks = mode === 'site' && crawlStrategy === 'links';
     let seedRobots: RobotsInfo | null = null;
@@ -552,8 +623,8 @@ export async function processMultiPageScanJob(
               });
             }
             if (toInsert.length > 0) {
-              await queueStore.enqueueMany(scanId, attemptId, toInsert);
-              streamedSitemapCount += toInsert.length;
+              const inserted = await queueStore.enqueueMany(scanId, attemptId, toInsert);
+              streamedSitemapCount += inserted;
               await writeProgress({
                 currentStep: 'Collecting sitemap URLs',
                 currentUrl: batch[batch.length - 1]?.sitemapUrl ?? null,
@@ -561,8 +632,14 @@ export async function processMultiPageScanJob(
                 pagesCrawled: 0,
                 pagesFailed: 0,
                 pagesQueued: streamedSitemapCount,
+                pagesProcessing: 0,
+                discoveryComplete: false,
+                progressPercent: null,
                 sitemapUrlsFound: streamedSitemapCount,
                 sitemapUrlsChecked: 0,
+                sitemapFilesFetched: 0,
+                sitemapFound: streamedSitemapCount > 0,
+                sitemapErrors: [],
                 etaSeconds: null,
                 urlTrapsStopped: 0,
                 urlTrapSamples: [],
@@ -576,6 +653,9 @@ export async function processMultiPageScanJob(
         timer.sitemapMs = Date.now() - sitemapStart;
         timer.sitemapFilesFetched = sitemapCollection.filesFetched;
         timer.sitemapUrlsFound = sitemapCollection.totalUrlsFound;
+        sitemapFilesFetched = sitemapCollection.filesFetched;
+        sitemapFound = sitemapCollection.sitemapInfo.found;
+        sitemapErrors = sitemapCollection.errors;
         initialLimitsHit = sitemapCollection.limitsHit;
         sitemapInfoCache.set(new URL(startUrl).origin, sitemapCollection.sitemapInfo);
 
@@ -594,13 +674,42 @@ export async function processMultiPageScanJob(
           ]);
         }
 
+        // Read authoritative queue counts from MongoDB after seeding.
+        const postSeedCounts = await queueStore.getCounts(scanId, attemptId);
+
         // In "All sitemap pages" mode: if sitemap has URLs, crawl every unique same-host
         // sitemap URL; if NO sitemap exists, follow internal links until none are left.
         if (crawlStrategy === 'sitemap') {
-          followLinks = streamedSitemapCount === 0;
+          followLinks = postSeedCounts.sitemapFound === 0;
         } else {
           followLinks = true;
         }
+
+        await writeProgress(
+          {
+            currentStep: postSeedCounts.sitemapFound > 0 ? 'Preparing to crawl sitemap pages' : 'Preparing to crawl site links',
+            currentUrl: seedFetchUrl ?? startUrl,
+            pagesDiscovered: postSeedCounts.total,
+            pagesCrawled: postSeedCounts.done,
+            pagesFailed: 0,
+            pagesQueued: postSeedCounts.pending,
+            pagesProcessing: postSeedCounts.processing,
+            discoveryComplete: !followLinks,
+            progressPercent: null,
+            sitemapUrlsFound: postSeedCounts.sitemapFound,
+            sitemapUrlsChecked: postSeedCounts.sitemapChecked,
+            sitemapFilesFetched,
+            sitemapFound,
+            sitemapErrors,
+            etaSeconds: null,
+            urlTrapsStopped: 0,
+            urlTrapSamples: [],
+            limitsHit: initialLimitsHit,
+            startedAt,
+            completedAt: null,
+          },
+          true
+        );
       } else {
         // Chosen URLs (`list`) mode
         const listItems: CrawlQueueSeedInput[] = [];
@@ -635,6 +744,11 @@ export async function processMultiPageScanJob(
       allowMultipleHosts: mode === 'list',
       startedAt,
       initialLimitsHit,
+      sitemapMeta: {
+        filesFetched: sitemapFilesFetched,
+        found: sitemapFound,
+        errors: sitemapErrors,
+      },
       queueStore,
       pageStore,
       hostLimiter,
@@ -763,12 +877,30 @@ export async function processMultiPageScanJob(
       combinedLimits.add('url_trap');
     }
 
+    const finalQueueCounts = await queueStore.getCounts(scanId, attemptId);
+    const reconciledPagesDiscovered = Math.max(
+      finalQueueCounts.total,
+      crawlResult.progress.pagesDiscovered,
+      projectedPages.length
+    );
+    const reconciledSitemapFound = Math.max(
+      finalQueueCounts.sitemapFound,
+      crawlResult.progress.sitemapUrlsFound
+    );
+    const reconciledSitemapChecked = Math.min(
+      Math.max(finalQueueCounts.sitemapChecked, crawlResult.progress.sitemapUrlsChecked),
+      reconciledSitemapFound
+    );
+
     const siteChecksStart = Date.now();
     const { siteChecks, crawlSummary } = runAllSiteChecks({
       pages: projectedPages,
-      pagesDiscovered: crawlResult.progress.pagesDiscovered,
-      sitemapUrlsFound: crawlResult.progress.sitemapUrlsFound,
-      sitemapUrlsChecked: crawlResult.progress.sitemapUrlsChecked,
+      pagesDiscovered: reconciledPagesDiscovered,
+      sitemapUrlsFound: reconciledSitemapFound,
+      sitemapUrlsChecked: reconciledSitemapChecked,
+      sitemapFilesFetched,
+      sitemapFound: sitemapFound || reconciledSitemapFound > 0,
+      sitemapErrors,
       externalLinksChecked: crawlResult.externalLinksChecked,
       externalLinksUnchecked: crawlResult.externalLinksUnchecked,
       urlTrapsStopped: crawlResult.urlTrapsStopped,
@@ -792,9 +924,11 @@ export async function processMultiPageScanJob(
       (await CrawlPageModel.findOne({ scanId, attemptId }).lean());
 
     const finalStatus = crawlResult.cancelled ? 'cancelled' : 'completed';
+    const completedAt = new Date();
     const committed = await timer.timeDbWrite('commit', () =>
       mongoAttemptStore.commitIfActive(scanId, attemptId, {
         status: finalStatus,
+        completedAt,
         finalUrl: seedFullDoc?.finalUrl ?? null,
         httpStatus: seedFullDoc?.httpStatus ?? null,
         renderMode: seedFullDoc?.renderMode ?? null,
@@ -808,6 +942,18 @@ export async function processMultiPageScanJob(
         crawlSummary,
         crawlProgress: {
           ...crawlResult.progress,
+          pagesDiscovered: reconciledPagesDiscovered,
+          pagesCrawled: projectedPages.length,
+          pagesFailed: crawlSummary.failedPages,
+          pagesQueued: finalStatus === 'completed' ? 0 : finalQueueCounts.pending,
+          pagesProcessing: 0,
+          discoveryComplete: finalStatus === 'completed',
+          progressPercent: finalStatus === 'completed' ? 100 : crawlResult.progress.progressPercent,
+          sitemapUrlsFound: reconciledSitemapFound,
+          sitemapUrlsChecked: reconciledSitemapChecked,
+          sitemapFilesFetched,
+          sitemapFound: sitemapFound || reconciledSitemapFound > 0,
+          sitemapErrors,
           limitsHit: [...combinedLimits],
           etaSeconds: 0,
           urlTrapsStopped: crawlResult.urlTrapsStopped,
@@ -830,6 +976,19 @@ export async function processMultiPageScanJob(
     );
 
     if (committed) {
+      const scanMeta = await ScanModel.findById(scanId).select({ lastExecutionId: 1 }).lean();
+      if (scanMeta?.lastExecutionId) {
+        await ScanExecutionModel.updateOne(
+          { executionId: scanMeta.lastExecutionId },
+          {
+            $set: {
+              status: finalStatus,
+              score: siteHealthScore ?? seedFullDoc?.pageScore ?? null,
+              completedAt,
+            },
+          }
+        );
+      }
       if (shouldRefundScanQuota({ status: finalStatus, pages: projectedPages })) {
         await refundScanQuotaOnce(scanId);
       }

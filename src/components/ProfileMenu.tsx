@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, CreditCard, Layers, LogOut, User } from 'lucide-react';
+import { ChevronDown, CreditCard, Layers, LogOut, Shield, User } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { SignOutButton } from '@/components/SignOutButton';
@@ -9,8 +9,11 @@ export interface ProfileMenuProps {
   name: string | null;
   email: string | null;
   image: string | null;
-  /** Human-readable plan name from `getPlanLimits(user.plan).label` (e.g. "Free", "Pro", "Agency"). */
+  /** Human-readable plan name (e.g. "Free", "Pro", "Agency"). */
   planLabel: string;
+  subscriptionStatus?: string;
+  formattedEndDate?: string | null;
+  isAdmin?: boolean;
 }
 
 function getInitials(displayName: string): string {
@@ -22,16 +25,83 @@ function getInitials(displayName: string): string {
   return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
 }
 
-export function ProfileMenu({ name, email, image, planLabel }: ProfileMenuProps) {
+export function ProfileMenu({
+  name,
+  email,
+  image,
+  planLabel,
+  subscriptionStatus = 'ACTIVE',
+  formattedEndDate = null,
+  isAdmin = false,
+}: ProfileMenuProps) {
   const [open, setOpen] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [livePlanLabel, setLivePlanLabel] = useState(planLabel);
+  const [liveStatus, setLiveStatus] = useState(subscriptionStatus);
+  const [liveEndDate, setLiveEndDate] = useState<string | null>(formattedEndDate);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
+  useEffect(() => {
+    setLivePlanLabel(planLabel);
+    setLiveStatus(subscriptionStatus);
+    setLiveEndDate(formattedEndDate);
+  }, [planLabel, subscriptionStatus, formattedEndDate]);
+
+  // Live subscription synchronization without requiring logout/login.
+  useEffect(() => {
+    let active = true;
+    async function refreshSubscription() {
+      try {
+        const res = await fetch('/api/account/subscription', { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as {
+          subscription?: {
+            planName: string;
+            effectivePlanName: string;
+            isActive: boolean;
+            status: string;
+            formattedEndDate: string | null;
+          };
+        };
+        const snap = data.subscription;
+        if (!snap || !active) return;
+        setLivePlanLabel(snap.isActive ? snap.effectivePlanName : snap.planName);
+        setLiveStatus(snap.status);
+        setLiveEndDate(snap.formattedEndDate);
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+
+    const onUpdate = () => void refreshSubscription();
+    window.addEventListener('seo-doctor:subscription-updated', onUpdate);
+    window.addEventListener('focus', onUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('seo-doctor:subscription-updated', onUpdate);
+      window.removeEventListener('focus', onUpdate);
+    };
+  }, []);
+
   const displayName = (name?.trim() || email?.trim() || 'Account').trim();
-  const planText = `${planLabel} Plan`;
+  const planText = `${livePlanLabel} Plan`;
+  const statusDetail =
+    liveStatus === 'EXPIRED'
+      ? liveEndDate
+        ? `Expired: ${liveEndDate}`
+        : 'Expired'
+      : liveStatus === 'REVOKED'
+        ? 'Revoked'
+        : liveStatus === 'CANCELLED'
+          ? 'Cancelled'
+          : liveStatus === 'PENDING'
+            ? 'Pending'
+            : liveEndDate
+              ? `Expires: ${liveEndDate}`
+              : null;
   const initials = getInitials(displayName);
   const showImage = Boolean(image && !imgFailed);
 
@@ -125,6 +195,11 @@ export function ProfileMenu({ name, email, image, planLabel }: ProfileMenuProps)
           <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-[#FF3E00]">
             {planText}
           </span>
+          {statusDetail && (
+            <span className="hidden font-mono text-[9px] text-[#5A5A55] sm:inline">
+              {statusDetail}
+            </span>
+          )}
         </span>
 
         <ChevronDown
@@ -152,15 +227,23 @@ export function ProfileMenu({ name, email, image, planLabel }: ProfileMenuProps)
           {email && (
             <div className="mt-0.5 truncate font-mono text-[10px] text-[#5A5A55]">{email}</div>
           )}
-          <div className="mt-1.5 inline-block border border-[#FF3E00]/40 bg-white px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-widest text-[#FF3E00]">
-            {planText}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="inline-block border border-[#FF3E00]/40 bg-white px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-widest text-[#FF3E00]">
+              {planText}
+            </span>
+            <span className="inline-block border border-[#D8D8D0] bg-white px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[#5A5A55]">
+              {liveStatus}
+            </span>
           </div>
+          {statusDetail && (
+            <div className="mt-1 font-mono text-[10px] text-[#5A5A55]">{statusDetail}</div>
+          )}
         </div>
 
         {/* Navigation links */}
         <div className="py-1">
           <Link
-            href="/scans"
+            href="/profile"
             role="menuitem"
             tabIndex={open ? 0 : -1}
             onClick={() => setOpen(false)}
@@ -191,6 +274,19 @@ export function ProfileMenu({ name, email, image, planLabel }: ProfileMenuProps)
             <CreditCard className="h-3.5 w-3.5 shrink-0 text-[#5A5A55]" aria-hidden="true" />
             Billing
           </Link>
+
+          {isAdmin && (
+            <Link
+              href="/admin"
+              role="menuitem"
+              tabIndex={open ? 0 : -1}
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center gap-2.5 px-4 py-2.5 font-mono text-[11px] font-medium uppercase tracking-wider text-[#FF3E00] transition-colors hover:bg-[#FF3E00]/10 focus:bg-[#FF3E00]/10 focus:outline-none motion-reduce:transition-none"
+            >
+              <Shield className="h-3.5 w-3.5 shrink-0 text-[#FF3E00]" aria-hidden="true" />
+              Admin Dashboard
+            </Link>
+          )}
         </div>
 
         <div className="border-t border-[#E8E8E0]" role="separator" />

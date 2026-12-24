@@ -1,12 +1,11 @@
 import { NextResponse } from 'next/server';
 import { connectToDatabase } from '@/lib/db/mongoose';
-import { getEnv } from '@/lib/env';
 import {
   BtcpayConfigError,
   createBtcpayClient,
-  getBtcpayConfig,
   verifyBtcpayWebhookSignature,
 } from '@/lib/services/btcpay';
+import { resolveBtcpayConfig } from '@/lib/services/paymentConfig';
 import { reconcileBtcpayInvoice } from '@/lib/services/paymentReconcile';
 
 export const runtime = 'nodejs';
@@ -23,7 +22,12 @@ interface BtcpayWebhookPayload {
 export async function POST(request: Request): Promise<NextResponse> {
   let btcpayCfg;
   try {
-    btcpayCfg = getBtcpayConfig(getEnv());
+    await connectToDatabase();
+    const resolved = await resolveBtcpayConfig();
+    if (!resolved.config) {
+      return NextResponse.json({ error: 'BTCPay Server is not configured.' }, { status: 503 });
+    }
+    btcpayCfg = resolved.config;
   } catch (error) {
     const msg = error instanceof BtcpayConfigError ? error.message : 'BTCPay not configured.';
     return NextResponse.json({ error: msg }, { status: 503 });

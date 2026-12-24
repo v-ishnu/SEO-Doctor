@@ -40,8 +40,10 @@ export function normalizeUserPlan(raw: unknown): UserPlan {
 }
 
 /**
- * Returns the user's effective plan at `now`.
- * Expired paid plans automatically revert to `'free'` even before any DB cleanup.
+ * Returns the user's effective plan at `now` using strict UTC timestamp math:
+ * - `now < planExpiresAt` => active paid plan
+ * - `now >= planExpiresAt` => expired (`free`)
+ * - Missing or invalid `planExpiresAt` on a paid plan => expired (`free`); NEVER unlimited access.
  */
 export function getEffectiveUserPlan(
   user: { plan?: unknown; planExpiresAt?: Date | string | null } | null | undefined,
@@ -51,16 +53,22 @@ export function getEffectiveUserPlan(
   const rawExpiry = user?.planExpiresAt;
   const planExpiresAt =
     rawExpiry instanceof Date
-      ? rawExpiry
+      ? Number.isFinite(rawExpiry.getTime())
+        ? rawExpiry
+        : null
       : typeof rawExpiry === 'string' && rawExpiry.trim()
-        ? new Date(rawExpiry)
+        ? (() => {
+            const parsed = new Date(rawExpiry);
+            return Number.isFinite(parsed.getTime()) ? parsed : null;
+          })()
         : null;
 
   if (basePlan === 'free') {
     return { plan: 'free', expired: false, planExpiresAt: null };
   }
 
-  if (planExpiresAt && Number.isFinite(planExpiresAt.getTime()) && planExpiresAt.getTime() <= now.getTime()) {
+  // Fail closed: a paid plan without a valid UTC expiration timestamp must not grant unlimited access.
+  if (!planExpiresAt || now.getTime() >= planExpiresAt.getTime()) {
     return { plan: 'free', expired: true, planExpiresAt };
   }
 

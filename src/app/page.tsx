@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   Check,
   Database,
   FileSpreadsheet,
@@ -10,6 +11,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import Link from 'next/link';
+import { JsonLd } from '@/components/JsonLd';
 import { LandingFaq } from '@/components/LandingFaq';
 import { UrlAuditForm } from '@/components/UrlAuditForm';
 import { getSessionUser } from '@/lib/auth';
@@ -17,9 +19,28 @@ import { CHECK_METADATA } from '@/lib/checks/metadata';
 import { connectToDatabase } from '@/lib/db/mongoose';
 import { getEnv } from '@/lib/env';
 import { getAllPassOffers, getPlanLimits } from '@/lib/plans';
+import { SEO_GUIDES } from '@/lib/seo/guidesCatalog';
+import {
+  buildOrganizationJsonLd,
+  buildPageMetadata,
+  buildSoftwareApplicationJsonLd,
+  buildWebPageJsonLd,
+  buildWebSiteJsonLd,
+  SITE_DEFAULT_DESCRIPTION,
+  SITE_DEFAULT_TITLE,
+  SITE_NAME,
+} from '@/lib/seo/siteConfig';
+import { SEO_TOOLS } from '@/lib/seo/toolsCatalog';
+import { resolveUserQuotaContext } from '@/lib/services/quotaAllocations';
 import { getUserUsageSummary, type UsageSummary } from '@/lib/services/usageQuota';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata = buildPageMetadata({
+  title: SITE_DEFAULT_TITLE,
+  description: SITE_DEFAULT_DESCRIPTION,
+  path: '/',
+});
 
 export default async function HomePage() {
   const env = getEnv();
@@ -41,7 +62,12 @@ export default async function HomePage() {
   if (user) {
     try {
       await connectToDatabase();
-      usage = await getUserUsageSummary({ userId: user.id, plan: user.plan });
+      const quotaContext = await resolveUserQuotaContext(user.id);
+      usage = await getUserUsageSummary({
+        userId: user.id,
+        plan: quotaContext.plan,
+        quotaContext,
+      });
     } catch {
       usage = null;
     }
@@ -110,28 +136,45 @@ export default async function HomePage() {
 
   return (
     <div>
-      {/* Hero — Dr. Debuggers 12-column asymmetric split */}
+      <JsonLd
+        data={[
+          buildOrganizationJsonLd(),
+          buildWebSiteJsonLd(),
+          buildWebPageJsonLd({
+            name: SITE_DEFAULT_TITLE,
+            description: SITE_DEFAULT_DESCRIPTION,
+            path: '/',
+          }),
+          buildSoftwareApplicationJsonLd({
+            name: SITE_NAME,
+            description: SITE_DEFAULT_DESCRIPTION,
+            path: '/',
+          }),
+        ]}
+      />
+
+      {/* Hero — 12-column asymmetric split */}
       <section className="relative overflow-hidden border-b border-[#D8D8D0] py-14 md:py-20">
         <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-12 lg:gap-16">
           <div className="flex flex-col justify-between lg:col-span-7">
             <div className="mb-5 inline-flex items-center gap-2">
               <span className="h-1.5 w-1.5 bg-[#FF3E00]" aria-hidden="true" />
               <span className="font-mono text-xs uppercase tracking-widest text-[#5A5A55]">
-                Diagnostic Engine // Public HTTP &amp; HTTPS
+                SEO Tools Platform // Public HTTP &amp; HTTPS
               </span>
             </div>
 
             <h1 className="mb-5 text-4xl font-bold leading-[1.08] tracking-tight text-[#0A0A0A] sm:text-5xl md:text-6xl">
-              Diagnose technical SEO with clear evidence and fix steps.
+              Free Technical SEO Audit &amp; Online SEO Tools
             </h1>
 
             <p className="mb-8 max-w-2xl text-lg font-normal leading-relaxed text-[#5A5A55] md:text-xl">
-              Audit single URLs or full XML sitemaps for crawlability, on-page tags, structured
-              data, mobile viewport, and links—with strict separation between CrUX field data and
+              Audit single URLs or full XML sitemaps for crawlability, meta tags, structured data,
+              mobile viewport, and broken links—with strict separation between CrUX field data and
               PageSpeed lab metrics.
             </p>
 
-            <div className="border-t border-[#E8E8E0] pt-6">
+            <div id="audit-form" className="scroll-mt-24 border-t border-[#E8E8E0] pt-6">
               <UrlAuditForm isSignedIn={Boolean(user)} usage={usage} />
               <p className="mt-3 font-mono text-[11px] text-[#5A5A55]">
                 Respects robots.txt · Public http/https only · No search ranking promises
@@ -154,7 +197,7 @@ export default async function HomePage() {
             </div>
           </div>
 
-          {/* Signature Dr. Debuggers dark terminal diagnostic panel */}
+          {/* Dark terminal diagnostic pipeline panel */}
           <div className="w-full lg:col-span-5">
             <div className="relative border border-[#282828] bg-[#0A0A0A] p-6 font-mono text-[#F5F5F2] shadow-2xl">
               <div className="mb-5 flex items-center justify-between border-b border-[#282828] pb-4">
@@ -233,11 +276,56 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 02 // Capabilities */}
+      {/* 02 // SEO Tools Directory */}
+      <section id="tools" className="scroll-mt-24 border-b border-[#D8D8D0] py-16 md:py-20">
+        <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs uppercase tracking-widest text-[#FF3E00]">
+              02 // Online SEO Tools
+            </p>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0A0A0A] sm:text-4xl">
+              Focused diagnostic tools for every audit layer
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#5A5A55]">
+              Explore guides and usage instructions for every real check running inside SEO Doctor.
+            </p>
+          </div>
+          <Link
+            href="/tools"
+            className="font-mono text-xs font-semibold uppercase tracking-wider text-[#0A0A0A] underline decoration-[#D8D8D0] underline-offset-4 hover:text-[#FF3E00] hover:decoration-[#FF3E00]"
+          >
+            View tools directory →
+          </Link>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {SEO_TOOLS.map((tool) => (
+            <Link
+              key={tool.slug}
+              href={`/tools/${tool.slug}`}
+              className="group flex flex-col justify-between border border-[#D8D8D0] bg-white p-5 transition-colors hover:border-[#0A0A0A] motion-reduce:transition-none"
+            >
+              <div>
+                <h3 className="text-sm font-bold tracking-tight text-[#0A0A0A] group-hover:text-[#FF3E00]">
+                  {tool.name}
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#5A5A55]">
+                  {tool.metaDescription}
+                </p>
+              </div>
+              <span className="mt-4 inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#0A0A0A] group-hover:text-[#FF3E00]">
+                Explore tool <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* 03 // Capabilities */}
       <section id="features" className="scroll-mt-24 border-b border-[#D8D8D0] py-16 md:py-20">
         <div className="mb-10 max-w-2xl">
           <p className="font-mono text-xs uppercase tracking-widest text-[#FF3E00]">
-            02 // Capabilities
+            03 // Capabilities
           </p>
           <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0A0A0A] sm:text-4xl">
             Built for accurate technical audits
@@ -290,12 +378,12 @@ export default async function HomePage() {
         </details>
       </section>
 
-      {/* 03 // Pricing */}
+      {/* 04 // Pricing */}
       <section id="pricing" className="scroll-mt-24 border-b border-[#D8D8D0] py-16 md:py-20">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-2xl">
             <p className="font-mono text-xs uppercase tracking-widest text-[#FF3E00]">
-              03 // Pricing
+              04 // Pricing
             </p>
             <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0A0A0A] sm:text-4xl">
               Prepaid passes, server-enforced limits
@@ -466,10 +554,48 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 04 // FAQ */}
+      {/* 05 // Technical Guides */}
+      <section id="guides" className="scroll-mt-24 border-b border-[#D8D8D0] py-16 md:py-20">
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs uppercase tracking-widest text-[#FF3E00]">
+              05 // Technical Guides
+            </p>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0A0A0A] sm:text-4xl">
+              Practical checklists for website owners &amp; developers
+            </h2>
+          </div>
+          <Link
+            href="/guides"
+            className="font-mono text-xs font-semibold uppercase tracking-wider text-[#0A0A0A] underline decoration-[#D8D8D0] underline-offset-4 hover:text-[#FF3E00] hover:decoration-[#FF3E00]"
+          >
+            View all guides →
+          </Link>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {SEO_GUIDES.map((guide) => (
+            <Link
+              key={guide.slug}
+              href={`/guides/${guide.slug}`}
+              className="group border border-[#D8D8D0] bg-white p-5 transition-colors hover:border-[#0A0A0A] motion-reduce:transition-none"
+            >
+              <span className="font-mono text-[10px] uppercase tracking-widest text-[#767670]">
+                {guide.category} · {guide.readingTime}
+              </span>
+              <h3 className="mt-2 text-sm font-bold text-[#0A0A0A] group-hover:text-[#FF3E00]">
+                {guide.title}
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#5A5A55]">{guide.excerpt}</p>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* 06 // FAQ */}
       <section id="faq" className="scroll-mt-24 py-16 md:py-20">
         <div className="mb-8 max-w-2xl">
-          <p className="font-mono text-xs uppercase tracking-widest text-[#FF3E00]">04 // FAQ</p>
+          <p className="font-mono text-xs uppercase tracking-widest text-[#FF3E00]">06 // FAQ</p>
           <h2 className="mt-2 text-3xl font-bold tracking-tight text-[#0A0A0A] sm:text-4xl">
             Common questions
           </h2>

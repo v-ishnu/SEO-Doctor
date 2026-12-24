@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="SEO Doctor">
+  <rect width="512" height="512" fill="#0A0A0A"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="square" stroke-linejoin="miter">
+    <!-- S -->
+    <path d="M168 184 H104 A24 24 0 0 0 80 208 V224 A24 24 0 0 0 104 248 H144 A24 24 0 0 1 168 272 V304 A24 24 0 0 1 144 328 H80"/>
+    <!-- D -->
+    <path d="M220 184 H268 A48 48 0 0 1 316 232 V280 A48 48 0 0 1 268 328 H220 Z"/>
+  </g>
+  <!-- / with flat horizontal top and bottom edges aligned to S/D cap height & baseline -->
+  <polygon points="414,167 449,167 386,345 351,345" fill="#FFFFFF"/>
+</svg>

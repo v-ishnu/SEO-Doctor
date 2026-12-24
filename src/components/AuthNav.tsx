@@ -1,20 +1,39 @@
 import Link from 'next/link';
 import { ProfileMenu } from '@/components/ProfileMenu';
 import { getSessionUser, isGoogleAuthConfigured, signIn } from '@/lib/auth';
+import { connectToDatabase } from '@/lib/db/mongoose';
 import { getPlanLimits } from '@/lib/plans';
+import { isAdminUser } from '@/lib/security/adminAuth';
+import { getUserSubscriptionSnapshot } from '@/lib/services/subscriptions';
 
 export async function AuthNav() {
   const user = await getSessionUser();
   const googleEnabled = isGoogleAuthConfigured();
 
   if (user) {
-    const planLabel = getPlanLimits(user.plan).label;
+    let planLabel = getPlanLimits(user.plan).label;
+    let subscriptionStatus = 'ACTIVE';
+    let formattedEndDate: string | null = null;
+    try {
+      await connectToDatabase();
+      const snap = await getUserSubscriptionSnapshot(user.id);
+      // Display stored plan on EXPIRED/CANCELLED/REVOKED so expired users never lose history visibility.
+      planLabel = snap.isActive ? snap.effectivePlanName : snap.planName;
+      subscriptionStatus = snap.status;
+      formattedEndDate = snap.formattedEndDate;
+    } catch {
+      // Keep fallback from session user if DB temporarily unavailable
+    }
+    const isAdmin = await isAdminUser(user);
     return (
       <ProfileMenu
         name={user.name}
         email={user.email}
         image={user.image}
         planLabel={planLabel}
+        subscriptionStatus={subscriptionStatus}
+        formattedEndDate={formattedEndDate}
+        isAdmin={isAdmin}
       />
     );
   }

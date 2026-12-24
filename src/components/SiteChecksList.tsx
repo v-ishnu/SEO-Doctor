@@ -1,43 +1,18 @@
 'use client';
 
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  HelpCircle,
-  XCircle,
-} from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useState } from 'react';
-import type { CheckSeverity, CheckStatus, SiteCheckResultDoc } from '@/lib/models/Scan';
+import { StatusBadge, ToneIcon } from '@/components/StatusUI';
+import type { CheckSeverity, SiteCheckResultDoc } from '@/lib/models/Scan';
+import { mapCheckStatus, STATUS_TOKENS } from '@/lib/ui/statusConfig';
 
 const SEVERITY_BADGE: Record<CheckSeverity, string> = {
-  critical: 'border border-[#FF3E00]/40 bg-[#FF3E00]/10 text-[#B82D00]',
-  high: 'border border-[#FF3E00]/30 bg-[#FF3E00]/5 text-[#C92A00]',
-  medium: 'border border-[#E5A50A]/60 bg-[#E5A50A]/15 text-[#7C4A03]',
+  critical: 'border border-[#DC2626]/40 bg-[#FEE2E2]/70 text-[#991B1B]',
+  high: 'border border-[#DC2626]/30 bg-[#FEE2E2]/40 text-[#991B1B]',
+  medium: 'border border-[#D97706]/50 bg-[#FEF3C7]/80 text-[#92400E]',
   low: 'border border-[#D8D8D0] bg-[#F5F5F2] text-[#5A5A55]',
-  info: 'border border-[#D8D8D0] bg-white text-[#5A5A55]',
+  info: 'border border-[#2563EB]/30 bg-[#EFF6FF] text-[#1E40AF]',
 };
-
-const STATUS_BADGE: Record<CheckStatus, { label: string; className: string }> = {
-  pass: { label: 'Pass', className: 'border border-[#008A40]/30 bg-[#00D664]/10 text-[#006B31]' },
-  warn: { label: 'Warning', className: 'border border-[#E5A50A]/60 bg-[#E5A50A]/15 text-[#7C4A03]' },
-  fail: { label: 'Fail', className: 'border border-[#FF3E00]/40 bg-[#FF3E00]/10 text-[#B82D00]' },
-  not_checked: { label: 'Not checked', className: 'border border-[#D8D8D0] bg-[#F5F5F2] text-[#5A5A55]' },
-};
-
-function StatusIcon({ status }: { status: CheckStatus }) {
-  switch (status) {
-    case 'pass':
-      return <CheckCircle2 className="h-4 w-4 shrink-0 text-[#008A40]" aria-hidden="true" />;
-    case 'warn':
-      return <AlertTriangle className="h-4 w-4 shrink-0 text-[#B45309]" aria-hidden="true" />;
-    case 'fail':
-      return <XCircle className="h-4 w-4 shrink-0 text-[#FF3E00]" aria-hidden="true" />;
-    case 'not_checked':
-      return <HelpCircle className="h-4 w-4 shrink-0 text-[#767670]" aria-hidden="true" />;
-  }
-}
 
 export function SiteChecksList({ siteChecks }: { siteChecks: SiteCheckResultDoc[] }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -61,18 +36,19 @@ export function SiteChecksList({ siteChecks }: { siteChecks: SiteCheckResultDoc[
       <div className="mt-5 space-y-3">
         {siteChecks.map((check) => {
           const isOpen = Boolean(expanded[check.id]);
-          const statusStyle = STATUS_BADGE[check.status];
+          const mapped = mapCheckStatus(check.status);
+          const token = STATUS_TOKENS[mapped.tone];
           const hasItems = check.affectedItems.length > 0;
 
           return (
             <article
               key={check.id}
-              className="border border-[#D8D8D0] p-4 transition hover:border-[#0A0A0A] motion-reduce:transition-none"
+              className={`border border-[#D8D8D0] ${token.leftBorderClass} p-4 transition hover:border-[#0A0A0A] motion-reduce:transition-none`}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
                   <div className="mt-0.5">
-                    <StatusIcon status={check.status} />
+                    <ToneIcon tone={mapped.tone} className="h-4 w-4" />
                   </div>
                   <div>
                     <h3 className="text-sm font-semibold text-[#0A0A0A]">{check.label}</h3>
@@ -80,21 +56,13 @@ export function SiteChecksList({ siteChecks }: { siteChecks: SiteCheckResultDoc[
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {check.isPartial && (
-                    <span className="border border-[#E5A50A]/60 bg-[#E5A50A]/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#7C4A03]">
-                      Partial
-                    </span>
-                  )}
+                  {check.isPartial && <StatusBadge tone="warning" label="Partial" />}
                   <span
                     className={`px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${SEVERITY_BADGE[check.severity]}`}
                   >
                     {check.severity}
                   </span>
-                  <span
-                    className={`px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${statusStyle.className}`}
-                  >
-                    {statusStyle.label}
-                  </span>
+                  <StatusBadge tone={mapped.tone} label={mapped.label} />
                 </div>
               </div>
 

@@ -44,8 +44,13 @@ export function runAllSiteChecks(input: SiteCheckInput): {
     uncheckedSitemapUrls > 0 ||
     siteChecks.some((c) => c.isPartial);
 
-  const pagesDiscovered = input.pagesDiscovered ?? input.pages.length;
+  // Enforce mathematical invariant: Pages Checked can never exceed Pages Found.
+  const pagesDiscovered = Math.max(input.pagesDiscovered ?? 0, input.pages.length);
   const pagesLeftOut = Math.max(0, pagesDiscovered - input.pages.length);
+  const serverErrorPages = input.pages.filter(
+    (p) => p.httpStatus !== null && p.httpStatus >= 500 && p.httpStatus < 600
+  ).length;
+  const sitemapFound = input.sitemapFound ?? input.sitemapUrlsFound > 0;
 
   const crawlSummary: CrawlSummaryDoc = {
     totalPages: input.pages.length,
@@ -54,6 +59,7 @@ export function runAllSiteChecks(input: SiteCheckInput): {
     healthyPages: input.pages.filter((p) => p.status === 'ok').length,
     redirectPages: input.pages.filter((p) => p.status === 'redirect').length,
     failedPages: input.pages.filter((p) => p.status === 'failed').length,
+    serverErrorPages,
     unverifiablePages,
     noindexPages: input.pages.filter((p) => p.isNoindex).length,
     robotsBlockedPages: input.pages.filter((p) => p.status === 'robots_blocked').length,
@@ -61,6 +67,9 @@ export function runAllSiteChecks(input: SiteCheckInput): {
     sitemapUrlsFound: input.sitemapUrlsFound,
     sitemapUrlsChecked: input.sitemapUrlsChecked,
     sitemapUrlsUnchecked: uncheckedSitemapUrls,
+    sitemapFilesFetched: input.sitemapFilesFetched ?? 0,
+    sitemapFound,
+    sitemapErrors: input.sitemapErrors ?? [],
     externalLinksChecked: input.externalLinksChecked ?? 0,
     externalLinksUnchecked: input.externalLinksUnchecked ?? 0,
     duplicateTitleGroups: duplicateTitles.affectedCount,

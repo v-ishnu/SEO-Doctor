@@ -19,6 +19,27 @@ vi.mock('@/lib/auth', () => ({
   getSessionUser: vi.fn(async () => null),
 }));
 
+vi.mock('@/lib/db/mongoose', () => ({
+  connectToDatabase: vi.fn(async () => undefined),
+}));
+
+vi.mock('@/lib/services/paymentConfig', () => ({
+  resolveBtcpayConfig: vi.fn(async () => ({
+    enabled: true,
+    configured: true,
+    source: 'env',
+    config: {
+      network: 'testnet',
+      baseUrl: 'https://btcpay.test',
+      storeId: 'store_123',
+      apiKey: 'key_123',
+      webhookSecret: 'wh_secret_123',
+      expirationMinutes: 15,
+      timeoutMs: 10000,
+    },
+  })),
+}));
+
 describe('BTCPay Server payments, pricing, security, and edge cases', () => {
   it('loads approved INR prepaid pass prices from env config', () => {
     const env = getEnv({ NODE_ENV: 'test' });

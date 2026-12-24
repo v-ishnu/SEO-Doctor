@@ -6,8 +6,10 @@ import { connectToDatabase } from '@/lib/db/mongoose';
 import { getEnv, isRateLimitDisabled } from '@/lib/env';
 import { ScanModel } from '@/lib/models/Scan';
 import { ClientIpResolutionError, getHashedClientKey } from '@/lib/security/clientIp';
+import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimiter';
 import { buildQuotaClientKey, canViewScan } from '@/lib/security/scanAccess';
+import { deleteOwnedScan } from '@/lib/services/scanDeletion';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -92,5 +94,45 @@ export async function GET(
   } catch (error) {
     console.error('[GET /api/scans/:id] Error loading scan:', error);
     return NextResponse.json({ error: 'Failed to load scan report.' }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+): Promise<NextResponse> {
+  const originCheck = isSameOriginRequest(request);
+  if (!originCheck.allowed) {
+    return NextResponse.json({ error: originCheck.reason }, { status: 403 });
+  }
+
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Please sign in to delete a scan.' }, { status: 401 });
+  }
+
+  const { id } = await context.params;
+  if (!mongoose.isValidObjectId(id)) {
+    return NextResponse.json({ error: 'Invalid scan ID.' }, { status: 400 });
+  }
+
+  try {
+    await connectToDatabase();
+    const result = await deleteOwnedScan({ scanId: id, userId: user.id });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+    return NextResponse.json(
+      {
+        deleted: true,
+        deletedId: result.deletedId,
+        quotaRestored: false,
+        message: 'Scan deleted. Consumed monthly scan quota is preserved.',
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (error) {
+    console.error('[DELETE /api/scans/:id] Error deleting scan:', error);
+    return NextResponse.json({ error: 'Failed to delete scan.' }, { status: 500 });
   }
 }

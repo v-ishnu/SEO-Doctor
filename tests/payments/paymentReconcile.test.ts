@@ -42,6 +42,10 @@ interface MemUser {
 
 let payments = new Map<string, MemPayment>();
 let users = new Map<string, MemUser>();
+let subscriptions = new Map<string, Record<string, unknown>>();
+let subHistory: Record<string, unknown>[] = [];
+let quotaAllocations = new Map<string, Record<string, unknown>>();
+let monthlyCycles = new Map<string, Record<string, unknown>>();
 
 vi.mock('@/lib/models/Payment', () => ({
   PaymentModel: {
@@ -88,6 +92,76 @@ vi.mock('@/lib/models/User', () => ({
   },
 }));
 
+vi.mock('@/lib/models/Subscription', () => ({
+  SubscriptionModel: {
+    findOneAndUpdate: async (
+      filter: { userId: mongoose.Types.ObjectId },
+      update: { $set?: Record<string, unknown>; $setOnInsert?: Record<string, unknown> }
+    ) => {
+      const key = filter.userId.toString();
+      const prev = subscriptions.get(key) ?? {};
+      const next = {
+        ...prev,
+        ...(prev.subscriptionId ? {} : update.$setOnInsert ?? {}),
+        ...(update.$set ?? {}),
+        userId: filter.userId,
+      };
+      subscriptions.set(key, next);
+      return next;
+    },
+    updateOne: async () => ({ modifiedCount: 1 }),
+  },
+}));
+
+vi.mock('@/lib/models/QuotaAllocation', () => ({
+  QuotaAllocationModel: {
+    create: async (doc: Record<string, unknown>) => {
+      const ref = String(doc.allocationRef);
+      if (quotaAllocations.has(ref)) {
+        const err = Object.assign(new Error('Duplicate key'), { code: 11000 });
+        throw err;
+      }
+      quotaAllocations.set(ref, doc);
+      return { toObject: () => doc };
+    },
+    findOne: (filter: { allocationRef?: string }) => ({
+      lean: async () => (filter.allocationRef ? quotaAllocations.get(filter.allocationRef) ?? null : null),
+    }),
+  },
+}));
+
+vi.mock('@/lib/models/MonthlyQuotaCycle', () => ({
+  MonthlyQuotaCycleModel: {
+    updateOne: async (
+      filter: { subscriptionId: string; quotaType: string; billingPeriodStart: Date },
+      update: { $setOnInsert?: Record<string, unknown> }
+    ) => {
+      const key = `${filter.subscriptionId}:${filter.quotaType}:${filter.billingPeriodStart.toISOString()}`;
+      if (!monthlyCycles.has(key) && update.$setOnInsert) {
+        monthlyCycles.set(key, update.$setOnInsert);
+      }
+      return { upsertedCount: 1 };
+    },
+    updateMany: async () => ({ modifiedCount: 0 }),
+    findOne: () => ({ lean: async () => null }),
+  },
+}));
+
+vi.mock('@/lib/models/UsageQuota', () => ({
+  UsageQuotaModel: {
+    updateOne: async () => ({ upsertedCount: 1 }),
+  },
+}));
+
+vi.mock('@/lib/models/SubscriptionHistory', () => ({
+  SubscriptionHistoryModel: {
+    create: async (doc: Record<string, unknown>) => {
+      subHistory.push(doc);
+      return doc;
+    },
+  },
+}));
+
 function makeClient(
   status: string,
   additionalStatus: string,
@@ -128,6 +202,10 @@ describe('reconcileBtcpayInvoice & idempotent manual review', () => {
 
   beforeEach(() => {
     payments = new Map();
+    subscriptions = new Map();
+    subHistory = [];
+    quotaAllocations = new Map();
+    monthlyCycles = new Map();
     users = new Map([[userId.toString(), { _id: userId, plan: 'free', planExpiresAt: null }]]);
     payments.set('inv_test', {
       _id: new mongoose.Types.ObjectId(),
@@ -178,6 +256,19 @@ describe('reconcileBtcpayInvoice & idempotent manual review', () => {
     const activatedCount = [r1, r2].filter((r) => r.activatedNow).length;
     expect(activatedCount).toBe(1);
     expect(users.get(userId.toString())?.plan).toBe('pro');
+    expect(subscriptions.get(userId.toString())).toMatchObject({
+      planId: 'pro',
+      status: 'ACTIVE',
+      paymentReference: 'inv_test',
+    });
+    expect(subHistory).toHaveLength(1);
+    expect(quotaAllocations.size).toBe(1);
+    expect(quotaAllocations.get('btcpay:inv_test')).toMatchObject({
+      billingMonths: 1,
+      planId: 'pro',
+    });
+    // Both quota types (`site_scans` and `ai_suggestions`) materialized once
+    expect(monthlyCycles.size).toBe(2);
   });
 
   it('does NOT mark deliveryId processed when BTCPay re-fetch fails so retry succeeds (#5)', async () => {

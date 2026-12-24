@@ -1,11 +1,12 @@
 import * as cheerio from 'cheerio';
-import type { Types } from 'mongoose';
+import mongoose, { type Types } from 'mongoose';
 import {
   ExternalLinkCache,
   isUnverifiableFetchError,
   isUnverifiableHttpStatus,
 } from '@/lib/crawler/externalLinkCache';
 import type { HostLimiter } from '@/lib/crawler/hostLimiter';
+import { computeCrawlProgressPercent } from '@/lib/crawler/progress';
 import { parseRetryAfterMs, type CrawledPageRecord } from '@/lib/crawler/siteCrawler';
 import {
   isLikelyHtmlUrl,
@@ -90,11 +91,21 @@ export interface BatchedPageStore {
   ): Promise<Map<string, { status: CrawlPageStatus; httpStatus: number | null; error: string | null }>>;
 }
 
+/**
+ * Converts hex ObjectId strings to real `mongoose.Types.ObjectId` instances.
+ * CRITICAL: `Model.aggregate([{ $match: { scanId } }])` does NOT auto-cast strings!
+ */
+function toQueryId(scanId: string): Types.ObjectId | string {
+  return mongoose.isValidObjectId(scanId)
+    ? new mongoose.Types.ObjectId(scanId)
+    : (scanId as unknown as Types.ObjectId);
+}
+
 export function createMongoCrawlQueueStore(): CrawlQueueStore {
   return {
     async enqueueMany(scanId, attemptId, items) {
       if (items.length === 0) return 0;
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const ops = items.map((item) => ({
         updateOne: {
           filter: { scanId: oid, attemptId, normalizedUrl: item.normalizedUrl },
@@ -161,7 +172,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
 
     async recordInboundLinks(scanId, attemptId, fromUrl, targetNormalizedUrls) {
       if (targetNormalizedUrls.length === 0) return;
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const uniqueTargets = [...new Set(targetNormalizedUrls)];
       await CrawlQueueItemModel.updateMany(
         {
@@ -177,7 +188,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
     },
 
     async resetStaleProcessing(scanId, attemptId, staleBefore) {
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const res = await CrawlQueueItemModel.updateMany(
         {
           scanId: oid,
@@ -191,7 +202,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
     },
 
     async claimBatch(scanId, attemptId, batchSize) {
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const claimed: QueuedCrawlItem[] = [];
       const now = new Date();
       for (let i = 0; i < batchSize; i += 1) {
@@ -219,7 +230,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
 
     async markDone(scanId, attemptId, normalizedUrls) {
       if (normalizedUrls.length === 0) return;
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       await CrawlQueueItemModel.updateMany(
         { scanId: oid, attemptId, normalizedUrl: { $in: normalizedUrls } },
         { $set: { state: 'done', lockedAt: null } }
@@ -227,7 +238,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
     },
 
     async getCounts(scanId, attemptId) {
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const rows = await CrawlQueueItemModel.aggregate<{
         _id: { state: string; inSitemap: boolean };
         count: number;
@@ -268,7 +279,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
     },
 
     async getInboundLinksMap(scanId, attemptId) {
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const map = new Map<string, string[]>();
       const cursor = CrawlQueueItemModel.find(
         { scanId: oid, attemptId, 'inboundLinks.0': { $exists: true } },
@@ -283,7 +294,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
     },
 
     async getDiscoverySourcesMap(scanId, attemptId) {
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const map = new Map<string, CrawlDiscoverySource[]>();
       const cursor = CrawlQueueItemModel.find(
         { scanId: oid, attemptId },
@@ -298,7 +309,7 @@ export function createMongoCrawlQueueStore(): CrawlQueueStore {
     },
 
     async clearAttempt(scanId, attemptId) {
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       await CrawlQueueItemModel.deleteMany({ scanId: oid, attemptId });
     },
   };
@@ -308,7 +319,7 @@ export function createMongoPageStore(): BatchedPageStore {
   return {
     async upsertPages(scanId, attemptId, pages) {
       if (pages.length === 0) return;
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const ops = pages.map((page) => ({
         updateOne: {
           filter: { scanId: oid, attemptId, normalizedUrl: page.normalizedUrl },
@@ -348,7 +359,7 @@ export function createMongoPageStore(): BatchedPageStore {
     },
 
     async loadStatusIndex(scanId, attemptId) {
-      const oid = scanId as unknown as Types.ObjectId;
+      const oid = toQueryId(scanId);
       const map = new Map<
         string,
         { status: CrawlPageStatus; httpStatus: number | null; error: string | null }
@@ -498,6 +509,11 @@ export interface BatchedCrawlRunnerOptions {
   allowMultipleHosts: boolean;
   startedAt: Date;
   initialLimitsHit?: CrawlLimitReason[];
+  sitemapMeta?: {
+    filesFetched: number;
+    found: boolean;
+    errors: string[];
+  };
   queueStore: CrawlQueueStore;
   pageStore: BatchedPageStore;
   hostLimiter: HostLimiter;
@@ -590,11 +606,19 @@ export async function runBatchedCrawl(
   let playwrightPagesUsed = 0;
   let crawledInSession = 0;
   let pagesFailed = 0;
+  for (const existing of statusIndex.values()) {
+    if (existing.status === 'failed') pagesFailed += 1;
+  }
+  let maxProgressPercent = 0;
+  let lastIntraBatchProgressAt = 0;
+  let inFlightDone = 0;
+  let inFlightSitemapDone = 0;
   let batchesProcessed = 0;
   let cancelled = false;
   let stoppedEarly = false;
   let currentStep: string | null = 'Crawling pages';
   let currentUrl: string | null = null;
+  const sitemapMeta = options.sitemapMeta;
 
   const checkCancelled = async (): Promise<boolean> => {
     if (cancelled) return true;
@@ -716,9 +740,30 @@ export async function runBatchedCrawl(
     counts: CrawlQueueCounts,
     completedAt: Date | null = null
   ): CrawlProgressDoc => {
-    const remaining = counts.pending + counts.processing;
+    const pagesDiscovered = counts.total;
+    const effectiveDone = Math.min(pagesDiscovered, counts.done + inFlightDone);
+    const effectiveProcessing = Math.max(0, counts.processing - inFlightDone);
+    const effectiveSitemapChecked = Math.min(
+      counts.sitemapFound,
+      counts.sitemapChecked + inFlightSitemapDone
+    );
+    const remaining = counts.pending + effectiveProcessing;
     const elapsedMs = Date.now() - sessionStartedMs;
     const trapCount = trapDetector.getCount();
+    const pagesCrawled = effectiveDone;
+    const discoveryComplete = !followLinks || (completedAt !== null && remaining === 0);
+    const isFinished = completedAt !== null && !cancelled && !stoppedEarly;
+    const calc = computeCrawlProgressPercent({
+      pagesDiscovered,
+      pagesCrawled,
+      discoveryComplete,
+      isActive: completedAt === null,
+      isCompleted: isFinished,
+      previousMaxPercent: maxProgressPercent,
+    });
+    if (calc.percent !== null && calc.percent > maxProgressPercent) {
+      maxProgressPercent = Math.min(99, calc.percent);
+    }
     const etaSeconds =
       completedAt !== null
         ? 0
@@ -730,12 +775,18 @@ export async function runBatchedCrawl(
     return {
       currentStep,
       currentUrl,
-      pagesDiscovered: counts.total,
-      pagesCrawled: counts.done,
+      pagesDiscovered,
+      pagesCrawled,
       pagesFailed,
       pagesQueued: counts.pending,
+      pagesProcessing: effectiveProcessing,
+      discoveryComplete,
+      progressPercent: calc.percent,
       sitemapUrlsFound: counts.sitemapFound,
-      sitemapUrlsChecked: counts.sitemapChecked,
+      sitemapUrlsChecked: effectiveSitemapChecked,
+      sitemapFilesFetched: sitemapMeta?.filesFetched ?? 0,
+      sitemapFound: sitemapMeta?.found ?? counts.sitemapFound > 0,
+      sitemapErrors: sitemapMeta?.errors ?? [],
       etaSeconds,
       urlTrapsStopped: trapCount,
       urlTrapSamples: trapDetector.getSampleReasons(),
@@ -743,6 +794,19 @@ export async function runBatchedCrawl(
       startedAt: options.startedAt,
       completedAt,
     };
+  };
+
+  const emitLiveProgress = async (force = false): Promise<void> => {
+    if (!options.onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastIntraBatchProgressAt < 750) return;
+    lastIntraBatchProgressAt = now;
+    try {
+      const counts = await queueStore.getCounts(scanId, attemptId);
+      await options.onProgress(makeProgress(counts), force);
+    } catch {
+      // Transient progress query errors must never abort the crawl.
+    }
   };
 
   const buildCrawledMapProxy = (): Map<string, CrawledPageRecord> => {
@@ -1003,6 +1067,7 @@ export async function runBatchedCrawl(
       }
       if (toEnqueue.length > 0) {
         await queueStore.enqueueMany(scanId, attemptId, toEnqueue);
+        await emitLiveProgress(false);
       }
 
       const record: CrawledPageRecord = {
@@ -1193,6 +1258,17 @@ export async function runBatchedCrawl(
       break;
     }
 
+    // Immediately report accurate claimed counts & starting URL before slow fetches begin.
+    const firstItem = batch[0];
+    if (firstItem) {
+      currentStep =
+        firstItem.discoveredFrom.includes('seed') && firstItem.depth === 0
+          ? 'Crawling start page'
+          : 'Crawling pages';
+      currentUrl = firstItem.url;
+    }
+    await emitLiveProgress(batchesProcessed === 0);
+
     const batchRecords: CrawledPageRecord[] = [];
     const doneKeys: string[] = [];
     let cursor = 0;
@@ -1214,8 +1290,48 @@ export async function runBatchedCrawl(
           batchRecords.push(evaluated);
           doneKeys.push(item.normalizedUrl);
           crawledInSession += 1;
-        } catch {
+          inFlightDone += 1;
+          if (item.inSitemap) inFlightSitemapDone += 1;
+          await emitLiveProgress(false);
+        } catch (err) {
           if (cancelled) return;
+          // Ensure every discovered page reaches a terminal state instead of vanishing.
+          const errMsg = err instanceof Error ? err.message : 'Unexpected crawl processing error';
+          pagesFailed += 1;
+          limitsHit.add('page_errors');
+          const fallbackRecord: CrawledPageRecord = {
+            url: item.url,
+            normalizedUrl: item.normalizedUrl,
+            finalUrl: null,
+            depth: item.depth,
+            discoveredFrom: item.discoveredFrom,
+            inboundLinks: item.inboundLinks,
+            status: 'failed',
+            httpStatus: null,
+            redirectChain: [],
+            inSitemap: item.inSitemap,
+            jsRenderSkipped: false,
+            title: null,
+            metaDescription: null,
+            canonicalUrl: null,
+            canonicalizedElsewhere: false,
+            isNoindex: false,
+            renderMode: null,
+            responseTimeMs: null,
+            htmlSizeBytes: null,
+            error: errMsg,
+          };
+          statusIndex.set(fallbackRecord.normalizedUrl, {
+            status: 'failed',
+            httpStatus: null,
+            error: errMsg,
+          });
+          batchRecords.push(fallbackRecord);
+          doneKeys.push(item.normalizedUrl);
+          crawledInSession += 1;
+          inFlightDone += 1;
+          if (item.inSitemap) inFlightSitemapDone += 1;
+          await emitLiveProgress(false);
         }
       }
     };
@@ -1229,12 +1345,13 @@ export async function runBatchedCrawl(
     if (doneKeys.length > 0) {
       await queueStore.markDone(scanId, attemptId, doneKeys);
     }
+    inFlightDone = 0;
+    inFlightSitemapDone = 0;
 
-    // If cancelled mid-batch, release any unclaimed/unprocessed items back to pending cleanly
     batchesProcessed += 1;
     const counts = await queueStore.getCounts(scanId, attemptId);
     const progress = makeProgress(counts);
-    await options.onProgress?.(progress);
+    await options.onProgress?.(progress, true);
     await options.onBatchComplete?.(batchesProcessed, progress);
 
     if (cancelled) {

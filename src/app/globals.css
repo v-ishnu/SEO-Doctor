@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+:root {
+  --color-bg: #F5F5F2;
+  --color-bg-card: #FFFFFF;
+  --color-ink: #0A0A0A;
+  --color-ink-muted: #5A5A55;
+  --color-ink-faint: #767670;
+  --color-ink-border: #D8D8D0;
+  --color-ink-border-light: #E8E8E0;
+  --color-signal-orange: #FF3E00;
+  --color-signal-green: #00D664;
+  --color-dark-bg: #0A0A0A;
+  --color-dark-border: #282828;
+  --color-dark-text: #F5F5F2;
+  --color-dark-muted: #8A8A82;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-bg: var(--color-bg);
+  --color-bg-card: var(--color-bg-card);
+  --color-ink: var(--color-ink);
+  --color-ink-muted: var(--color-ink-muted);
+  --color-ink-faint: var(--color-ink-faint);
+  --color-ink-border: var(--color-ink-border);
+  --color-ink-border-light: var(--color-ink-border-light);
+  --color-signal-orange: var(--color-signal-orange);
+  --color-signal-green: var(--color-signal-green);
+  --color-dark-bg: var(--color-dark-bg);
+  --color-dark-border: var(--color-dark-border);
+  --color-dark-text: var(--color-dark-text);
+  --color-dark-muted: var(--color-dark-muted);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+    color-scheme: light;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+    @apply font-sans antialiased;
+  }
+
+  ::selection {
+    background-color: #0A0A0A;
+    color: #FFFFFF;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-signal-orange);
+    outline-offset: 2px;
+  }
+}
+
+@keyframes signal-ping {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(0, 214, 100, 0.7);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 6px rgba(0, 214, 100, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(0, 214, 100, 0);
+  }
+}
+
+.status-beacon {
+  animation: signal-ping 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.border-hairline {
+  border-width: 1px;
+}
+
+.border-grid-light {
+  border-color: rgba(10, 10, 10, 0.12);
+}
+
+.border-grid-dark {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #ECECE6;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C4C4BA;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #0A0A0A;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

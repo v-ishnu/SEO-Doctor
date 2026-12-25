@@ -1,7 +1,7 @@
 import mongoose, { Schema, type Model, type Types } from 'mongoose';
 import type { UserPlan } from '@/lib/plans';
 
-export type QuotaType = 'site_scans' | 'ai_suggestions';
+export type QuotaType = 'site_scans' | 'ai_suggestions' | 'content_analyses';
 export type QuotaCycleStatus = 'UPCOMING' | 'ACTIVE' | 'COMPLETED' | 'SUPERSEDED';
 
 /**
@@ -43,7 +43,11 @@ const MonthlyQuotaCycleSchema = new Schema<MonthlyQuotaCycleDocument>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     subscriptionId: { type: String, required: true },
     planId: { type: String, enum: ['free', 'pro', 'agency'], required: true },
-    quotaType: { type: String, enum: ['site_scans', 'ai_suggestions'], required: true },
+    quotaType: {
+      type: String,
+      enum: ['site_scans', 'ai_suggestions', 'content_analyses'],
+      required: true,
+    },
     billingPeriodStart: { type: Date, required: true },
     billingPeriodEnd: { type: Date, required: true },
     allocatedQuota: { type: Number, required: true, min: 0 },

@@ -100,6 +100,13 @@ const envSchema = z.object({
   PLAN_AGENCY_MAX_PAGES: z.coerce.number().int().positive().default(10000),
   PLAN_AGENCY_SITE_SCANS_PER_MONTH: z.coerce.number().int().min(0).default(200),
   PLAN_AGENCY_AI_SUGGESTIONS_PER_MONTH: z.coerce.number().int().min(0).default(500),
+  // Content SEO Analyzer limits (paid plans only; Free is explicitly 0)
+  PLAN_FREE_CONTENT_ANALYSES_PER_MONTH: z.coerce.number().int().min(0).default(0),
+  PLAN_PRO_CONTENT_ANALYSES_PER_MONTH: z.coerce.number().int().min(0).default(30),
+  PLAN_AGENCY_CONTENT_ANALYSES_PER_MONTH: z.coerce.number().int().min(0).default(150),
+  CONTENT_ANALYSIS_MAX_CHARS: z.coerce.number().int().positive().max(250000).default(100000),
+  RATE_LIMIT_MAX_CONTENT_ANALYSES: z.coerce.number().int().positive().default(20),
+  RATE_LIMIT_CONTENT_ANALYSIS_WINDOW_SECONDS: z.coerce.number().int().positive().default(3600),
   // Prepaid pass prices in INR (no auto-renewal)
   PLAN_PRO_PRICE_30D_INR: z.coerce.number().int().positive().default(299),
   PLAN_PRO_PRICE_1Y_INR: z.coerce.number().int().positive().default(4500),

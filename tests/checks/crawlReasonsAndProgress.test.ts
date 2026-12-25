@@ -80,6 +80,9 @@ describe('Agency plan crawl entitlements & scaling', () => {
       PLAN_AGENCY_MAX_PAGES: 10000,
       PLAN_AGENCY_SITE_SCANS_PER_MONTH: 200,
       PLAN_AGENCY_AI_SUGGESTIONS_PER_MONTH: 500,
+      PLAN_FREE_CONTENT_ANALYSES_PER_MONTH: 0,
+      PLAN_PRO_CONTENT_ANALYSES_PER_MONTH: 30,
+      PLAN_AGENCY_CONTENT_ANALYSES_PER_MONTH: 150,
     };
     const agencyLimits = getPlanLimits('agency', planEnv);
     expect(agencyLimits.plan).toBe('agency');

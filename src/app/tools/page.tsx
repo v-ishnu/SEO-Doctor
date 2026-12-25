@@ -82,6 +82,32 @@ export default function ToolsDirectoryPage() {
         </div>
 
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <Link
+            href="/tools/content-seo-analyzer"
+            className="group flex flex-col justify-between border-2 border-[#0A0A0A] bg-white p-5 transition-colors hover:border-[#FF3E00] motion-reduce:transition-none"
+          >
+            <div>
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span className="border border-[#FF3E00]/50 bg-[#FF3E00]/10 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-[#B82D00]">
+                  Pro &amp; Agency Only
+                </span>
+                <span className="border border-[#D8D8D0] bg-[#F5F5F2] px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[#5A5A55]">
+                  Draft Text
+                </span>
+              </div>
+              <h3 className="text-base font-bold tracking-tight text-[#0A0A0A] group-hover:text-[#FF3E00]">
+                Content SEO Analyzer
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-[#5A5A55]">
+                Analyze written content drafts without a URL for keyword placement, heading
+                structure, readability, intent alignment, and prioritized improvement suggestions.
+              </p>
+            </div>
+            <span className="mt-4 inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#0A0A0A] group-hover:text-[#FF3E00]">
+              Open analyzer <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </span>
+          </Link>
+
           {getInteractiveTools().map((tool) => {
             const isVitals = tool.slug === 'core-web-vitals-checker';
             const isLinks = tool.slug === 'broken-link-checker';

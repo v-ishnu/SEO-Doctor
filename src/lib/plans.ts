@@ -20,6 +20,8 @@ export interface PlanLimits {
   siteScansWindow: ScanQuotaWindow;
   /** Monthly cap for AI fix suggestions across ALL plans (cache hits do not count). */
   aiSuggestionsPerMonth: number;
+  /** Monthly cap for Content SEO Analyzer (0 on Free; paid plans only). */
+  contentAnalysesPerMonth?: number;
 }
 
 export interface PassOffer {
@@ -87,6 +89,9 @@ type PlanEnv = Pick<
   | 'PLAN_AGENCY_MAX_PAGES'
   | 'PLAN_AGENCY_SITE_SCANS_PER_MONTH'
   | 'PLAN_AGENCY_AI_SUGGESTIONS_PER_MONTH'
+  | 'PLAN_FREE_CONTENT_ANALYSES_PER_MONTH'
+  | 'PLAN_PRO_CONTENT_ANALYSES_PER_MONTH'
+  | 'PLAN_AGENCY_CONTENT_ANALYSES_PER_MONTH'
 >;
 
 type PriceEnv = Pick<
@@ -111,6 +116,7 @@ export function getPlanLimits(plan: UserPlan, env?: PlanEnv): PlanLimits {
       siteScansLimit: e.PLAN_FREE_SITE_SCANS_PER_WEEK,
       siteScansWindow: 'week',
       aiSuggestionsPerMonth: e.PLAN_FREE_AI_SUGGESTIONS_PER_MONTH,
+      contentAnalysesPerMonth: e.PLAN_FREE_CONTENT_ANALYSES_PER_MONTH,
     },
     pro: {
       plan: 'pro',
@@ -119,6 +125,7 @@ export function getPlanLimits(plan: UserPlan, env?: PlanEnv): PlanLimits {
       siteScansLimit: e.PLAN_PRO_SITE_SCANS_PER_MONTH,
       siteScansWindow: 'month',
       aiSuggestionsPerMonth: e.PLAN_PRO_AI_SUGGESTIONS_PER_MONTH,
+      contentAnalysesPerMonth: e.PLAN_PRO_CONTENT_ANALYSES_PER_MONTH,
     },
     agency: {
       plan: 'agency',
@@ -127,6 +134,7 @@ export function getPlanLimits(plan: UserPlan, env?: PlanEnv): PlanLimits {
       siteScansLimit: e.PLAN_AGENCY_SITE_SCANS_PER_MONTH,
       siteScansWindow: 'month',
       aiSuggestionsPerMonth: e.PLAN_AGENCY_AI_SUGGESTIONS_PER_MONTH,
+      contentAnalysesPerMonth: e.PLAN_AGENCY_CONTENT_ANALYSES_PER_MONTH,
     },
   };
 
@@ -138,6 +146,19 @@ export function getPlanLimits(plan: UserPlan, env?: PlanEnv): PlanLimits {
     maxPagesPerScan:
       serverCap > 0 ? Math.min(limits.maxPagesPerScan, serverCap) : limits.maxPagesPerScan,
   };
+}
+
+/**
+ * Paid-plan gate for Content SEO Analyzer.
+ * Free users are unconditionally excluded regardless of env defaults.
+ */
+export function isContentAnalyzerEligible(
+  effectivePlan: UserPlan,
+  limits?: Pick<PlanLimits, 'contentAnalysesPerMonth'>
+): boolean {
+  if (effectivePlan === 'free') return false;
+  const resolved = limits ?? getPlanLimits(effectivePlan);
+  return (resolved.contentAnalysesPerMonth ?? 0) > 0;
 }
 
 /**
